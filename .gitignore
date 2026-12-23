@@ -8,3 +8,4 @@ local.properties
 *.apk.part*
 *.jks
 *.keystore
+web-deploy/

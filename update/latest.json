@@ -1,0 +1,10 @@
+{
+  "versionCode": 19,
+  "versionName": "1.6.9",
+  "date": "2026-12-23",
+  "notes": "1. 优化视频进度条拖动与展开过渡，进度轨道连续位移，不再跳变\n2. 修复已下载/未下载照片与视频切换时底部操作栏、下载按钮的跳变\n3. 重做关于页结构，新增应用内检查更新：GitHub 与官网双源自动测速并选择更快线路\n4. 播放/暂停改为 Heroicons + Tabler 圆角镂空图标并带变形动效，静音声波/叉号变形，图标统一圆角描边",
+  "size": 29145891,
+  "sha256": "2412984786870e73b12a5809c167d2b60eb4f6e81bf09f171fd4a204fb22275a",
+  "githubApk": "https://github.com/CN0721/MiCloudGallery/releases/download/v1.6.9/MiCloudGallery-1.6.9.apk",
+  "siteApk": "https://micloud.727286.xyz/download/MiCloudGallery-1.6.9.apk"
+}

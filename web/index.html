@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>米云相册 · MiCloudGallery</title>
+<meta name="description" content="米云相册 - 非官方小米云相册第三方 Android 客户端，支持浏览、下载、上传、批量管理与应用内更新。">
+<style>
+:root{--bg:#f5f7fb;--card:#fff;--text:#14161c;--sub:#666b78;--line:#e7eaf0;--brand:#3561ea;--brand2:#5e9cff;--accent:#3f6df2}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1016;--card:#171a22;--text:#f0f2f7;--sub:#9aa1b2;--line:#262a35;--brand:#4f7cff;--brand2:#7db2ff;--accent:#7aa2ff}}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:radial-gradient(1200px 500px at 50% -120px,rgba(94,156,255,.25),transparent),var(--bg);color:var(--text);line-height:1.65;min-height:100vh}
+.wrap{max-width:860px;margin:0 auto;padding:44px 20px 56px}
+.hero{display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px}
+.icon{width:96px;height:96px;border-radius:24px;box-shadow:0 16px 36px rgba(53,97,234,.28);overflow:hidden}
+h1{font-size:30px;letter-spacing:.5px;margin-top:6px}
+.tag{color:var(--sub);font-size:14px}
+.badge{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--accent);background:rgba(63,109,242,.1);padding:4px 12px;border-radius:999px;margin-top:4px}
+.actions{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin-top:22px}
+.btn{display:inline-flex;align-items:center;gap:8px;text-decoration:none;font-weight:600;font-size:15px;padding:13px 26px;border-radius:14px;transition:.18s}
+.btn-primary{background:linear-gradient(135deg,var(--brand2),var(--brand));color:#fff;box-shadow:0 10px 24px rgba(53,97,234,.3)}
+.btn-primary:hover{transform:translateY(-2px);box-shadow:0 14px 28px rgba(53,97,234,.36)}
+.btn-ghost{background:var(--card);color:var(--text);border:1px solid var(--line)}
+.btn-ghost:hover{border-color:var(--brand)}
+.meta{color:var(--sub);font-size:12.5px;margin-top:10px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin-top:34px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px 20px}
+.card h3{font-size:15px;margin-bottom:6px;display:flex;align-items:center;gap:8px}
+.card p{font-size:13px;color:var(--sub)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--accent);display:inline-block}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:22px 24px;margin-top:16px}
+.panel h2{font-size:17px;margin-bottom:12px}
+.notes{font-size:13.5px;color:var(--sub);white-space:pre-line}
+.links{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px}
+.link{font-size:13px;color:var(--accent);text-decoration:none;background:rgba(63,109,242,.08);padding:8px 14px;border-radius:10px;border:1px solid transparent}
+.link:hover{border-color:var(--accent)}
+footer{margin-top:36px;text-align:center;color:var(--sub);font-size:12px;line-height:1.9}
+@media(max-width:520px){h1{font-size:25px}.wrap{padding:30px 16px 42px}.btn{width:100%;justify-content:center}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <svg class="icon" viewBox="0 0 108 108" xmlns="http://www.w3.org/2000/svg" aria-label="米云相册图标">
+      <defs><linearGradient id="bg" x1="0" y1="0" x2="108" y2="108" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stop-color="#5E9CFF"/><stop offset="1" stop-color="#3561EA"/>
+      </linearGradient></defs>
+      <rect width="108" height="108" rx="26" fill="url(#bg)"/>
+      <g transform="translate(24 24) scale(2.5)">
+        <path fill="#fff" d="M19.35,10.04C18.67,6.59 15.64,4 12,4 9.11,4 6.6,5.64 5.35,8.04 2.34,8.36 0,10.91 0,14c0,3.31 2.69,6 6,6h13c2.76,0 5,-2.24 5,-5 0,-2.64 -2.05,-4.78 -4.65,-4.96z"/>
+      </g>
+    </svg>
+    <h1>米云相册</h1>
+    <div class="tag">非官方小米云相册第三方 Android 客户端 · Kotlin + Jetpack Compose</div>
+    <div class="badge">版本 1.6.9</div>
+    <div class="actions">
+      <a class="btn btn-primary" href="/download/MiCloudGallery-1.6.9.apk">下载 APK</a>
+      <a class="btn btn-ghost" href="https://github.com/CN0721/MiCloudGallery" target="_blank" rel="noopener">GitHub 开源仓库</a>
+    </div>
+    <div class="meta">Android 10+ · 约 27.8 MB · GPL-3.0 开源</div>
+  </div>
+
+  <div class="cards">
+    <div class="card"><h3><span class="dot"></span>云相册浏览</h3><p>照片/视频总览、相册详情、排序筛选、按日期分组与快速滑动定位。</p></div>
+    <div class="card"><h3><span class="dot"></span>上传下载</h3><p>原图/原视频保存到相册、分块上传、批量删除、移动与复制。</p></div>
+    <div class="card"><h3><span class="dot"></span>原生播放体验</h3><p>视频播放/暂停/静音/进度拖动、90° 旋转、实况与信息详情面板。</p></div>
+    <div class="card"><h3><span class="dot"></span>应用内更新</h3><p>GitHub 与官网双源自动测速，选择更快线路下载并校验安装。</p></div>
+  </div>
+
+  <div class="panel">
+    <h2>更新日志 · 1.6.9</h2>
+    <div class="notes">1. 优化视频进度条拖动与展开过渡，进度轨道连续位移，不再跳变
+2. 修复已下载/未下载照片与视频切换时底部操作栏、下载按钮的跳变
+3. 重做关于页结构，新增应用内检查更新：GitHub 与官网双源自动测速并选择更快线路
+4. 播放/暂停改为 Heroicons + Tabler 圆角镂空图标并带变形动效，静音声波/叉号变形</div>
+  </div>
+
+  <div class="panel">
+    <h2>链接</h2>
+    <div class="links">
+      <a class="link" href="https://github.com/CN0721/MiCloudGallery" target="_blank" rel="noopener">GitHub 源码</a>
+      <a class="link" href="https://github.com/CN0721/MiCloudGallery/releases" target="_blank" rel="noopener">GitHub Releases</a>
+      <a class="link" href="/update/latest.json">更新清单 latest.json</a>
+    </div>
+  </div>
+
+  <footer>
+    米云相册 MiCloudGallery · GPL-3.0<br>
+    非小米官方应用，与小米公司无关。接口来自社区逆向，可能变更或失效，使用风险自负。<br>
+    © 2026 灰调雨弦
+  </footer>
+</div>
+</body>
+</html>

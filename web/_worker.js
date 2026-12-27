@@ -4,14 +4,14 @@
  */
 
 const APK_PATH = /^\/download\/([A-Za-z0-9._-]+\.apk)$/;
-const UPDATE_PATH = /^\/update\/latest\.json$/;
+const UPDATE_PATH = /^\/update\/(latest|changelog)\.json$/;
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
     if (UPDATE_PATH.test(url.pathname)) {
-      const res = await env.ASSETS.fetch(new URL("/update/latest.json", url).toString());
+      const res = await env.ASSETS.fetch(new URL(url.pathname, url).toString());
       const headers = new Headers(res.headers);
       headers.set("cache-control", "no-cache");
       headers.set("access-control-allow-origin", "*");

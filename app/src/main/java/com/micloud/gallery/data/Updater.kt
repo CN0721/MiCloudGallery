@@ -32,6 +32,8 @@ data class ReleaseManifest(
 object Updater {
     const val GITHUB_LATEST = "https://raw.githubusercontent.com/CN0721/MiCloudGallery/main/update/latest.json"
     const val SITE_LATEST = "https://micloud.727286.xyz/update/latest.json"
+    const val GITHUB_BETA = "https://raw.githubusercontent.com/CN0721/MiCloudGallery/main/update/beta.json"
+    const val SITE_BETA = "https://micloud.727286.xyz/update/beta.json"
     const val SITE_HOME = "https://micloud.727286.xyz/"
     const val GITHUB_REPO = "https://github.com/CN0721/MiCloudGallery"
 
@@ -78,27 +80,32 @@ object Updater {
      * 并行请求 GitHub 与官网两个更新源，按耗时选择更快的可用源；
      * 最快源解析失败时自动回退另一个源。
      */
-    fun check(): UpdateInfo {
+    fun check(channel: String = "stable"): UpdateInfo {
         val pool = Executors.newFixedThreadPool(2)
         try {
+            val githubUrl = if (channel == "beta") GITHUB_BETA else GITHUB_LATEST
+            val siteUrl = if (channel == "beta") SITE_BETA else SITE_LATEST
             val jobs = listOf(
                 pool.submit<FetchResult?> {
                     runCatching {
                         val start = System.nanoTime()
-                        val body = fetchText(GITHUB_LATEST)
+                        val body = fetchText(githubUrl)
                         FetchResult("GitHub", body, (System.nanoTime() - start) / 1_000_000, true)
                     }.getOrNull()
                 },
                 pool.submit<FetchResult?> {
                     runCatching {
                         val start = System.nanoTime()
-                        val body = fetchText(SITE_LATEST)
+                        val body = fetchText(siteUrl)
                         FetchResult("官网", body, (System.nanoTime() - start) / 1_000_000, false)
                     }.getOrNull()
                 },
             )
             val results = jobs.mapNotNull { runCatching { it.get(6, TimeUnit.SECONDS) }.getOrNull() }
-            if (results.isEmpty()) throw RuntimeException("无法连接 GitHub 或官网更新源")
+            if (results.isEmpty()) {
+                if (channel == "beta") return check("stable")
+                throw RuntimeException("无法连接 GitHub 或官网更新源")
+            }
             var lastError: Throwable? = null
             for (result in results.sortedBy { it.latencyMs }) {
                 try {

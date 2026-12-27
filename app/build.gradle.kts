@@ -15,13 +15,18 @@ android {
         applicationId = "com.micloud.gallery"
         minSdk = 29
         targetSdk = 36
-        versionCode = 19
-        versionName = "1.6.9"
+        versionCode = 20
+        versionName = "1.7.0"
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             signingConfig = signingConfigs.getByName("debug")
         }
     }
@@ -41,6 +46,7 @@ android {
             excludes += "/META-INF/LICENSE*"
             excludes += "/META-INF/NOTICE*"
             excludes += "/META-INF/DEPENDENCIES"
+            excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
         }
     }
 }
@@ -64,6 +70,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation(files("libs/core-3.5.3.jar"))
+    implementation("com.hierynomus:smbj:0.14.0") {
+        exclude(group = "org.bouncycastle", module = "bcprov-jdk18on")
+    }
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

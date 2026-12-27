@@ -1,5 +1,23 @@
 package com.micloud.gallery.ui
 
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -112,15 +130,38 @@ fun HomeScreen(
 
     BackHandler(enabled = selectionMode) { exitSelection() }
 
-    LaunchedEffect(state.tab) {
+    var tabNavToken by remember { mutableIntStateOf(0) }
+    val currentTab by rememberUpdatedState(state.tab)
+    val pageFraction = remember(tabPager) { derivedStateOf { pagerFraction(tabPager) } }
+    val scope = rememberCoroutineScope()
+
+    // 点击底栏：显式发起程序化滚动；页面滑动停稳只同步状态，绝不反向触发动画
+    fun selectTabFromNav(idx: Int) {
         if (selectionMode) exitSelection()
-        if (tabPager.currentPage != state.tab) {
-            tabPager.animateScrollToPage(state.tab)
+        val needsScroll = tabPager.currentPage != idx || tabPager.isScrollInProgress
+        if (!needsScroll) {
+            if (state.tab != idx) vm.setTab(idx)
+            return
+        }
+        val token = ++tabNavToken
+        if (state.tab != idx) vm.setTab(idx)
+        scope.launch {
+            try {
+                tabPager.animateScrollToPage(
+                    idx,
+                    animationSpec = tween(280, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)),
+                )
+            } finally {
+                if (tabNavToken == token) tabNavToken = 0
+            }
         }
     }
-    LaunchedEffect(tabPager.settledPage) {
-        if (state.tab != tabPager.settledPage) {
-            vm.setTab(tabPager.settledPage)
+
+    LaunchedEffect(tabPager) {
+        snapshotFlow { tabPager.settledPage }.collect { page ->
+            if (tabNavToken == 0 && currentTab != page) {
+                vm.setTab(page)
+            }
         }
     }
 
@@ -150,13 +191,17 @@ fun HomeScreen(
         }
     }
 
-    val scrolling = gridState.isScrollInProgress || listState.isScrollInProgress
+    val scrolling = gridState.isScrollInProgress || listState.isScrollInProgress || tabPager.isScrollInProgress
     LowApiBackdropUpdater(backdrop, scrolling)
     val redraw = remember { mutableStateOf(0) }
     LaunchedEffect(scrolling) {
         if (scrolling) {
+            var frame = 0
             while (true) {
-                withFrameNanos { redraw.value++ }
+                withFrameNanos {
+                    frame++
+                    if (frame % 3 == 0) redraw.value++
+                }
             }
         } else {
             while (true) {
@@ -166,12 +211,12 @@ fun HomeScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Color.White)) {
+    Box(Modifier.fillMaxSize().background(PageBg)) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .backdropSource(backdrop)
-                .background(Color.White)
+                .backdropSource(backdrop, redraw)
+                .background(PageBg)
         ) {
             HorizontalPager(
                 state = tabPager,
@@ -221,6 +266,14 @@ fun HomeScreen(
                                     } else {
                                         selectedPhotos + photo.id
                                     }
+                                }
+                            },
+                            onToggleDaySelection = { ids ->
+                                val set = ids.toSet()
+                                selectedPhotos = if (set.isNotEmpty() && set.all { it in selectedPhotos }) {
+                                    selectedPhotos - set
+                                } else {
+                                    selectedPhotos + set
                                 }
                             },
                             onLoadMore = { vm.loadMoreOverview() },
@@ -284,21 +337,34 @@ fun HomeScreen(
             FloatingNav(
                 backdrop = backdrop,
                 selected = state.tab,
-                onSelect = { vm.setTab(it) },
+                onSelect = { selectTabFromNav(it) },
                 redraw = redraw,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = navBottom + 12.dp),
+                pageFraction = pageFraction,
             )
         } else {
+            val allIds = if (state.tab == 0) orderedPhotos.map { it.id }.toSet() else state.albums.map { it.id }.toSet()
+            val selIds = if (state.tab == 0) selectedPhotos else selectedAlbums
             SelectionTopBar(
-                count = if (state.tab == 0) selectedPhotos.size else selectedAlbums.size,
+                count = selIds.size,
+                total = allIds.size,
+                allSelected = allIds.isNotEmpty() && selIds.size >= allIds.size,
+                onSelectAll = {
+                    if (allIds.isNotEmpty() && selIds.size >= allIds.size) {
+                        if (state.tab == 0) selectedPhotos = emptySet() else selectedAlbums = emptySet()
+                    } else {
+                        if (state.tab == 0) selectedPhotos = allIds else selectedAlbums = allIds
+                    }
+                },
                 onCancel = { exitSelection() },
                 backdrop = backdrop,
                 redraw = redraw,
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = topInset + 8.dp),
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = topInset + 8.dp, start = 16.dp, end = 16.dp).fillMaxWidth(),
             )
             SelectionActionBar(
                 actions = if (state.tab == 0) {
                     listOf(
+                        SelectionAction("download", R.drawable.ic_lucide_download, "下载"),
                         SelectionAction("delete", R.drawable.ic_lucide_trash, "删除"),
                         SelectionAction("move", R.drawable.ic_lucide_move, "移动"),
                         SelectionAction("copy", R.drawable.ic_lucide_copy, "复制"),
@@ -314,6 +380,11 @@ fun HomeScreen(
                 onClick = { key ->
                     if (state.tab == 0) {
                         when (key) {
+                            "download" -> {
+                                val list = orderedPhotos.filter { it.id in selectedPhotos }
+                                exitSelection()
+                                vm.batchDownloadPhotos(list)
+                            }
                             "delete" -> showDeletePhotos = true
                             "move", "copy" -> {
                                 pickerMode = key
@@ -334,6 +405,8 @@ fun HomeScreen(
             gridState = gridState,
             backdrop = backdrop,
             redraw = redraw,
+            topBound = topInset + 58.dp,
+            bottomBound = navBottom + 76.dp,
             visible = state.tab == 0 && !selectionMode && !filterOpen,
             modifier = Modifier.matchParentSize(),
         )
@@ -355,6 +428,12 @@ fun HomeScreen(
                 vm.setGrouped(it)
                 filterOpen = false
             },
+            onAlbumLayout = {
+                vm.setAlbumLayout(it)
+                filterOpen = false
+            },
+            showAlbumLayout = state.tab == 1,
+            anchorBackgroundAlpha = ((fraction - 0.22f) / 0.45f).coerceIn(0f, 1f),
             onClosed = { filterMorphActive = false },
         )
     }
@@ -363,7 +442,7 @@ fun HomeScreen(
         val count = selectedPhotos.size
         ConfirmActionDialog(
             title = "删除所选 $count 项？",
-            text = "将移入小米云相册回收站，可在小米云相册中恢复。",
+            text = "将移入小米云相册回收站，可在设置 → 回收站或小米云相册中恢复。",
             confirmLabel = "删除",
             onConfirm = {
                 val list = orderedPhotos.filter { it.id in selectedPhotos }
@@ -417,54 +496,26 @@ private fun PhotoGridScrubber(
     gridState: LazyGridState,
     backdrop: BackdropState,
     redraw: State<Int>,
+    topBound: Dp,
+    bottomBound: Dp,
     visible: Boolean,
     modifier: Modifier = Modifier,
 ) {
     var dragging by remember { mutableStateOf(false) }
     var capsuleVisible by remember { mutableStateOf(false) }
-    var fastScrolling by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var targetIndex by remember { mutableIntStateOf(0) }
     var containerHeight by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
+    val view = LocalView.current
 
-    // 仅当短时间快速滚动多个条目时才判定为“快速滑动”
-    LaunchedEffect(gridState, visible) {
-        if (!visible) {
-            fastScrolling = false
-            return@LaunchedEffect
-        }
-        var windowStart = 0L
-        var windowStartIndex = 0
-        var lastIndex = -1
-        snapshotFlow {
-            gridState.firstVisibleItemIndex to gridState.isScrollInProgress
-        }.collect { (idx, scrolling) ->
-            if (!scrolling) {
-                fastScrolling = false
-                windowStart = 0L
-                lastIndex = -1
-            } else if (idx != lastIndex) {
-                val now = System.currentTimeMillis()
-                if (windowStart == 0L || now - windowStart > 260L) {
-                    windowStart = now
-                    windowStartIndex = idx
-                }
-                val moved = kotlin.math.abs(idx - windowStartIndex)
-                if (moved >= 4 || (moved >= 2 && now - windowStart <= 160L)) {
-                    fastScrolling = true
-                }
-                lastIndex = idx
-            }
-        }
-    }
-
-    LaunchedEffect(gridState.isScrollInProgress, dragging, fastScrolling, visible) {
+    LaunchedEffect(gridState.isScrollInProgress, dragging, visible) {
         when {
             !visible -> capsuleVisible = false
-            dragging || (gridState.isScrollInProgress && fastScrolling) -> capsuleVisible = true
+            dragging -> capsuleVisible = true
+            gridState.isScrollInProgress -> capsuleVisible = true
             else -> {
-                delay(900)
+                delay(650)
                 capsuleVisible = false
             }
         }
@@ -477,12 +528,19 @@ private fun PhotoGridScrubber(
         }
     }
 
-    val scrollFraction = remember(entries.size) {
+    // 连续滚动进度：首项索引 + 当前项内像素偏移，按照片格高度折算
+    val scrollFraction = remember(entries.size, gridState) {
         derivedStateOf {
             val total = entries.size
-            if (total <= 1) 0f
-            else ((gridState.firstVisibleItemIndex - 1).coerceAtLeast(0) / (total - 1).toFloat())
-                .coerceIn(0f, 1f)
+            if (total <= 1) {
+                0f
+            } else {
+                val info = gridState.layoutInfo
+                val cellH = (info.visibleItemsInfo.maxOfOrNull { it.size.height } ?: 1).coerceAtLeast(1)
+                val idx = (gridState.firstVisibleItemIndex - 1).coerceAtLeast(0)
+                val frac = idx + gridState.firstVisibleItemScrollOffset.toFloat() / cellH
+                (frac / (total - 1).toFloat()).coerceIn(0f, 1f)
+            }
         }
     }
 
@@ -494,75 +552,86 @@ private fun PhotoGridScrubber(
         }
     }
 
+    val capH = 52.dp
+    val capHPx = with(density) { capH.toPx() }
+    val topPx = with(density) { topBound.toPx() }
+    val bottomPx = with(density) { bottomBound.toPx() }
+    val trackH = (containerHeight.toFloat() - topPx - bottomPx).coerceAtLeast(capHPx + 1f)
+    val maxLocalTop = (trackH - capHPx).coerceAtLeast(1f)
+
     Box(modifier.fillMaxSize().onSizeChanged { containerHeight = it.height }) {
-        if (visible && entries.isNotEmpty() && (capsuleVisible || dragging)) {
+        if (visible && entries.isNotEmpty()) {
+            val dragModifier = if (capsuleVisible || dragging) {
+                Modifier.pointerInput(entries.size, topBound, bottomBound, containerHeight) {
+                    val h = size.height.toFloat().coerceAtLeast(1f)
+                    val maxTop = (h - capHPx).coerceAtLeast(1f)
+                    fun fractionAt(y: Float): Float = ((y - capHPx / 2f) / maxTop).coerceIn(0f, 1f)
+                    detectVerticalDragGestures(
+                        onDragStart = { pos ->
+                            dragging = true
+                            Haptics.perform(view, strong = true)
+                            val f = fractionAt(pos.y)
+                            dragFraction = f
+                            targetIndex = (f * (entries.size - 1)).roundToInt().coerceIn(0, entries.size - 1)
+                        },
+                        onDragEnd = { dragging = false },
+                        onDragCancel = { dragging = false },
+                        onVerticalDrag = { change, _ ->
+                            change.consume()
+                            val f = fractionAt(change.position.y)
+                            dragFraction = f
+                            targetIndex = (f * (entries.size - 1)).roundToInt().coerceIn(0, entries.size - 1)
+                        },
+                    )
+                }
+            } else Modifier
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
+                    .padding(top = topBound, bottom = bottomBound)
                     .fillMaxHeight()
-                    .width(42.dp)
-                    .pointerInput(entries.size) {
-                        val h = size.height.toFloat().coerceAtLeast(1f)
-                        detectVerticalDragGestures(
-                            onDragStart = { pos ->
-                                dragging = true
-                                val f = (pos.y / h).coerceIn(0f, 1f)
-                                dragFraction = f
-                                targetIndex = (f * (entries.size - 1)).roundToInt()
-                                    .coerceIn(0, entries.size - 1)
-                            },
-                            onDragEnd = { dragging = false },
-                            onDragCancel = { dragging = false },
-                            onVerticalDrag = { change, _ ->
-                                change.consume()
-                                val f = (change.position.y / h).coerceIn(0f, 1f)
-                                dragFraction = f
-                                targetIndex = (f * (entries.size - 1)).roundToInt()
-                                    .coerceIn(0, entries.size - 1)
-                            },
-                        )
-                    },
+                    .width(40.dp)
+                    .then(dragModifier),
                 contentAlignment = Alignment.TopCenter,
             ) {
-                val capHPx = with(density) { 64.dp.toPx() }
-                val maxTop = (containerHeight.toFloat() - capHPx).coerceAtLeast(0f)
-                GlassSurface(
-                    backdrop = backdrop,
-                    modifier = Modifier
-                        .offset {
-                            val f = if (dragging) dragFraction else scrollFraction.value
-                            IntOffset(0, (f * maxTop).roundToInt())
-                        }
-                        .width(28.dp)
-                        .height(64.dp),
-                    shape = RoundedCornerShape(percent = 50),
-                    blurRadius = 14.dp,
-                    maskBrush = Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = 0.90f), Color.White.copy(alpha = 0.78f))
-                    ),
-                    borderBrush = Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = 0.95f), Color(0xFFDCDCE2).copy(alpha = 0.72f))
-                    ),
-                    shadowElevation = 4.dp,
-                    redraw = redraw,
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxSize().padding(vertical = 9.dp),
-                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                if (capsuleVisible || dragging) {
+                    val f = if (dragging) dragFraction else scrollFraction.value
+                    val capShape = RoundedCornerShape(percent = 50)
+                    Box(
+                        modifier = Modifier
+                            .offset { IntOffset(0, (f * maxLocalTop).roundToInt()) }
+                            .width(24.dp)
+                            .height(capH)
+                            .shadow(3.dp, capShape, clip = false, ambientColor = Color(0x1A000000), spotColor = Color(0x26000000))
+                            .clip(capShape)
+                            .background(if (com.micloud.gallery.ui.theme.AppTheme.dark) Color(0xE823262F) else Color(0xF2FFFFFF))
+                            .border(
+                                1.dp,
+                                if (com.micloud.gallery.ui.theme.AppTheme.dark) Color.White.copy(alpha = 0.14f)
+                                else Color(0xFFE3E4E9),
+                                capShape,
+                            )
+                            .padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_lucide_chevron_up),
-                            contentDescription = "向上快速滑动",
-                            tint = InkSecondary,
-                            modifier = Modifier.size(13.dp),
-                        )
-                        Icon(
-                            painter = painterResource(R.drawable.ic_lucide_chevron_down),
-                            contentDescription = "向下快速滑动",
-                            tint = InkSecondary,
-                            modifier = Modifier.size(13.dp),
-                        )
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_lucide_chevron_up),
+                                contentDescription = "向上快速滑动",
+                                tint = InkSecondary,
+                                modifier = Modifier.size(11.dp),
+                            )
+                            Icon(
+                                painter = painterResource(R.drawable.ic_lucide_chevron_down),
+                                contentDescription = "向下快速滑动",
+                                tint = InkSecondary,
+                                modifier = Modifier.size(11.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -575,14 +644,13 @@ private fun PhotoGridScrubber(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .offset {
-                    val capHPx = with(density) { 64.dp.toPx() }
-                    val maxTop = (containerHeight.toFloat() - capHPx).coerceAtLeast(0f)
-                    val centerY = dragFraction * maxTop + capHPx / 2f
-                    val yRaw = centerY - with(density) { 19.dp.toPx() }
-                    val maxY = (containerHeight.toFloat() - with(density) { 60.dp.toPx() }).coerceAtLeast(0f)
-                    IntOffset(0, yRaw.coerceIn(0f, maxY).roundToInt())
+                    val centerY = topPx + dragFraction * maxLocalTop + capHPx / 2f
+                    val yRaw = centerY - with(density) { 18.dp.toPx() }
+                    val minY = topPx.coerceAtLeast(0f)
+                    val maxY = (topPx + trackH - with(density) { 36.dp.toPx() }).coerceAtLeast(minY)
+                    IntOffset(0, yRaw.coerceIn(minY, maxY).roundToInt())
                 }
-                .padding(end = 48.dp),
+                .padding(end = 42.dp),
         ) {
             Box(
                 modifier = Modifier
@@ -594,7 +662,7 @@ private fun PhotoGridScrubber(
                         spotColor = Color(0x33000000),
                     )
                     .clip(RoundedCornerShape(10.dp))
-                    .background(Color.White)
+                    .background(DialogBg)
                     .padding(horizontal = 11.dp, vertical = 6.dp)
             ) {
                 Text(
@@ -630,28 +698,302 @@ private fun AlbumsList(
             "正在加载相册…\n接口有频率限制，请稍候"
         )
         state.albums.isEmpty() -> WhiteEmpty("云相册里还没有相册")
-        else -> LazyColumn(
-            state = listState,
+        else -> AnimatedContent(
+            targetState = state.albumLayout,
+            transitionSpec = {
+                (fadeIn(tween(220)) + scaleIn(initialScale = 0.97f, animationSpec = tween(220))) togetherWith
+                    fadeOut(tween(140))
+            },
+            label = "albumLayoutSwitch",
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = bottomPadding),
-        ) {
-            item { Spacer(Modifier.height(topInset + 112.dp)) }
-            item {
-                Text(
-                    "${state.albums.size} 个相册",
-                    fontSize = 13.sp,
-                    color = InkSecondary,
-                    modifier = Modifier.padding(start = 18.dp, end = 18.dp, bottom = 8.dp),
-                )
+        ) { layout ->
+            when (layout) {
+                "compact" -> {
+                    val gridState = rememberLazyGridState()
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(3),
+                        state = gridState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = bottomPadding),
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+                    ) {
+                        item(span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(topInset + 112.dp)) }
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Text("${state.albums.size} 个相册", fontSize = 13.sp, color = InkSecondary, modifier = Modifier.padding(start = 4.dp, bottom = 2.dp))
+                        }
+                        gridItems(state.albums, key = { it.id }) { album ->
+                            AlbumCompactCell(
+                                album = album,
+                                selected = album.id in selectedIds,
+                                selectionMode = selectionMode,
+                                onClick = { onAlbumClick(album) },
+                                onLongClick = { onAlbumLongClick(album) },
+                            )
+                        }
+                    }
+                }
+                "banner" -> LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = bottomPadding),
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+                ) {
+                    item { Spacer(Modifier.height(topInset + 112.dp)) }
+                    item {
+                        Text("${state.albums.size} 个相册", fontSize = 13.sp, color = InkSecondary, modifier = Modifier.padding(start = 2.dp))
+                    }
+                    items(state.albums, key = { it.id }) { album ->
+                        AlbumBannerCard(
+                            album = album,
+                            selected = album.id in selectedIds,
+                            selectionMode = selectionMode,
+                            onClick = { onAlbumClick(album) },
+                            onLongClick = { onAlbumLongClick(album) },
+                        )
+                    }
+                }
+                "grid" -> {
+                    val gridState = rememberLazyGridState()
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        state = gridState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = bottomPadding),
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+                    ) {
+                        item(span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(topInset + 112.dp)) }
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Text(
+                                "${state.albums.size} 个相册",
+                                fontSize = 13.sp,
+                                color = InkSecondary,
+                                modifier = Modifier.padding(start = 4.dp, bottom = 2.dp),
+                            )
+                        }
+                        gridItems(state.albums, key = { it.id }) { album ->
+                            AlbumGridCard(
+                                album = album,
+                                selected = album.id in selectedIds,
+                                selectionMode = selectionMode,
+                                onClick = { onAlbumClick(album) },
+                                onLongClick = { onAlbumLongClick(album) },
+                            )
+                        }
+                    }
+                }
+                else -> LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = bottomPadding),
+                ) {
+                    item { Spacer(Modifier.height(topInset + 112.dp)) }
+                    item {
+                        Text(
+                            "${state.albums.size} 个相册",
+                            fontSize = 13.sp,
+                            color = InkSecondary,
+                            modifier = Modifier.padding(start = 18.dp, end = 18.dp, bottom = 8.dp),
+                        )
+                    }
+                    items(state.albums, key = { it.id }) { album ->
+                        AlbumRow(
+                            album = album,
+                            selected = album.id in selectedIds,
+                            selectionMode = selectionMode,
+                            onClick = { onAlbumClick(album) },
+                            onLongClick = { onAlbumLongClick(album) },
+                        )
+                    }
+                }
             }
-            items(state.albums, key = { it.id }) { album ->
-                AlbumRow(
-                    album = album,
-                    selected = album.id in selectedIds,
-                    selectionMode = selectionMode,
-                    onClick = { onAlbumClick(album) },
-                    onLongClick = { onAlbumLongClick(album) },
-                )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AlbumCompactCell(
+    album: Album,
+    selected: Boolean,
+    selectionMode: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val cover = rememberRemoteImage(album.thumbnail, reqWidth = 240, cacheKey = "album:${album.id}")
+    val scale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (selectionMode && selected) 0.93f else 1f,
+        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.72f, stiffness = 680f),
+        label = "albumCompactScale",
+    )
+    Box(
+        modifier = Modifier
+            .aspectRatio(1f)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(RoundedCornerShape(14.dp))
+            .background(SurfaceGray)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+    ) {
+        if (cover != null) {
+            Image(bitmap = cover, contentDescription = albumDisplayName(album), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(44.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.62f))))
+        )
+        Column(Modifier.align(Alignment.BottomStart).padding(start = 8.dp, end = 8.dp, bottom = 6.dp)) {
+            Text(albumDisplayName(album), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${album.mediaCount} 项", fontSize = 10.sp, color = Color.White.copy(alpha = 0.82f))
+        }
+        if (selectionMode) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (selected) 0.22f else 0.06f)))
+            val ring = RoundedCornerShape(percent = 50)
+            Box(
+                modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(20.dp).clip(ring)
+                    .background(if (selected) Color(0xFF3F6DF2) else Color.Black.copy(alpha = 0.18f))
+                    .border(1.5.dp, if (selected) Color.White else Color.White.copy(alpha = 0.85f), ring),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selected) Icon(painterResource(R.drawable.ic_lucide_check), null, tint = Color.White, modifier = Modifier.size(13.dp))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AlbumBannerCard(
+    album: Album,
+    selected: Boolean,
+    selectionMode: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val cover = rememberRemoteImage(album.thumbnail, reqWidth = 720, cacheKey = "album:${album.id}")
+    val scale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (selectionMode && selected) 0.95f else 1f,
+        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.72f, stiffness = 680f),
+        label = "albumBannerScale",
+    )
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(2.35f)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(RoundedCornerShape(20.dp))
+            .background(SurfaceGray)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+    ) {
+        if (cover != null) {
+            Image(bitmap = cover, contentDescription = albumDisplayName(album), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(90.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.68f))))
+        )
+        Column(Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+            Text(albumDisplayName(album), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${album.mediaCount} 项", fontSize = 12.sp, color = Color.White.copy(alpha = 0.84f))
+        }
+        if (selectionMode) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (selected) 0.22f else 0.06f)))
+            val ring = RoundedCornerShape(percent = 50)
+            Box(
+                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp).size(22.dp).clip(ring)
+                    .background(if (selected) Color(0xFF3F6DF2) else Color.Black.copy(alpha = 0.18f))
+                    .border(1.5.dp, if (selected) Color.White else Color.White.copy(alpha = 0.85f), ring),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selected) Icon(painterResource(R.drawable.ic_lucide_check), null, tint = Color.White, modifier = Modifier.size(14.dp))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AlbumGridCard(
+    album: Album,
+    selected: Boolean,
+    selectionMode: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val cover = rememberRemoteImage(album.thumbnail, reqWidth = 420, cacheKey = "album:${album.id}")
+    val scale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (selectionMode && selected) 0.94f else 1f,
+        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.72f, stiffness = 680f),
+        label = "albumCardScale",
+    )
+    Box(
+        modifier = Modifier
+            .aspectRatio(1f)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(RoundedCornerShape(18.dp))
+            .background(SurfaceGray)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+    ) {
+        if (cover != null) {
+            Image(
+                bitmap = cover,
+                contentDescription = albumDisplayName(album),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(70.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.62f))
+                    )
+                ),
+        )
+        Column(
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+        ) {
+            Text(
+                albumDisplayName(album),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                "${album.mediaCount} 项",
+                fontSize = 11.5.sp,
+                color = Color.White.copy(alpha = 0.82f),
+            )
+        }
+        if (selectionMode) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (selected) 0.22f else 0.06f)))
+            val ring = RoundedCornerShape(percent = 50)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
+                    .size(22.dp)
+                    .clip(ring)
+                    .background(if (selected) Color(0xFF3F6DF2) else Color.Black.copy(alpha = 0.18f))
+                    .border(1.5.dp, if (selected) Color.White else Color.White.copy(alpha = 0.85f), ring),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selected) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_lucide_check),
+                        contentDescription = "已选",
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
             }
         }
     }
@@ -666,7 +1008,7 @@ private fun AlbumRow(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
-    val cover = rememberRemoteImage(album.thumbnail, reqWidth = 180)
+    val cover = rememberRemoteImage(album.thumbnail, reqWidth = 180, cacheKey = "album:${album.id}")
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -742,4 +1084,14 @@ private fun AlbumRow(
             )
         }
     }
+}
+
+private fun pagerFraction(state: PagerState): Float {
+    val info = state.layoutInfo
+    val size = info.pageSize
+    if (size <= 0) return state.currentPage.toFloat().coerceIn(0f, 1f)
+    val pages = info.visiblePagesInfo
+    val anchor = pages.firstOrNull { it.offset <= 0 } ?: pages.firstOrNull()
+        ?: return state.currentPage.toFloat().coerceIn(0f, 1f)
+    return (anchor.index - anchor.offset.toFloat() / size).coerceIn(0f, 1f)
 }

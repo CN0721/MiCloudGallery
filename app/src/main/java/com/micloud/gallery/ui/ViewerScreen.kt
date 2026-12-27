@@ -1,5 +1,30 @@
 package com.micloud.gallery.ui
 
+import androidx.compose.ui.draw.shadow
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.border
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.ui.input.pointer.PointerEventPass
+import java.util.concurrent.Executors
+import androidx.compose.ui.graphics.asImageBitmap
+import android.os.Looper
+import android.os.Handler
+import android.media.MediaMetadataRetriever
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.Job
+import androidx.compose.animation.core.VectorConverter
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.animation.core.Animatable
+import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
+import com.micloud.gallery.ui.theme.AppTheme
 import android.app.Activity
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
@@ -116,9 +141,6 @@ import kotlin.math.roundToInt
 
 @Composable
 fun ViewerScreen(state: GalleryUiState, vm: GalleryViewModel, screen: Screen.Viewer) {
-    BackHandler {
-        vm.closeViewer()
-    }
     val photos = screen.photos
     if (photos.isEmpty()) return
 
@@ -142,6 +164,8 @@ fun ViewerScreen(state: GalleryUiState, vm: GalleryViewModel, screen: Screen.Vie
     var detailsOpen by remember { mutableStateOf(false) }
     var scrubbing by remember { mutableStateOf(false) }
     var rotationDeg by remember(current.id) { mutableIntStateOf(0) }
+    var imageZoomed by remember(current.id) { mutableStateOf(false) }
+    var livePlaying by remember(current.id) { mutableStateOf(false) }
     var deleteConfirm by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     val controllers = remember { mutableMapOf<String, VideoPlaybackController>() }
@@ -156,10 +180,15 @@ fun ViewerScreen(state: GalleryUiState, vm: GalleryViewModel, screen: Screen.Vie
             vm.checkDownloaded(p)
         }
         detailsOpen = false
+        imageZoomed = false
+        livePlaying = false
         if (scrubbing) scrubbing = false
         controlsVisible = true
     }
 
+    LaunchedEffect(state.livePhoto.photoId, state.livePhoto.error) {
+        if (state.livePhoto.photoId == current.id && state.livePhoto.error != null) livePlaying = false
+    }
     val favorite = current.id in state.favoriteIds
     val downloaded = state.downloadedPhotoId == current.id && state.downloaded
     val controllerForCurrent = if (current.isVideo) {
@@ -167,14 +196,23 @@ fun ViewerScreen(state: GalleryUiState, vm: GalleryViewModel, screen: Screen.Vie
     } else null
     val controlsShown = controlsVisible
 
+    val closeWithHero: () -> Unit = {
+        val p = current
+        val cached = (p.bigThumbnail ?: p.thumbnail)?.let { RemoteImage.cached(it) }
+        HeroTransition.startExit(p.id, cached)
+        vm.closeViewer()
+    }
+    BackHandler { if (detailsOpen) detailsOpen = false else closeWithHero() }
+
     val view = LocalView.current
     val activity = view.context as? Activity
     DisposableEffect(controlsShown) {
         val window = activity?.window
         if (window != null) {
             val c = WindowCompat.getInsetsController(window, view)
-            c.isAppearanceLightStatusBars = controlsShown
-            c.isAppearanceLightNavigationBars = controlsShown
+            val lightIcons = controlsShown && !AppTheme.dark
+            c.isAppearanceLightStatusBars = lightIcons
+            c.isAppearanceLightNavigationBars = lightIcons
         }
         onDispose {
             if (window != null) {
@@ -186,7 +224,7 @@ fun ViewerScreen(state: GalleryUiState, vm: GalleryViewModel, screen: Screen.Vie
     }
 
     val bg by animateColorAsState(
-        targetValue = if (controlsShown) Color.White else Color.Black,
+        targetValue = if (controlsShown && !AppTheme.dark) Color.White else Color.Black,
         animationSpec = tween(220),
         label = "viewerBg",
     )
@@ -205,13 +243,13 @@ fun ViewerScreen(state: GalleryUiState, vm: GalleryViewModel, screen: Screen.Vie
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .backdropSource(backdrop)
+                        .backdropSource(backdrop, redraw)
                         .background(bg)
                 ) {
                     HorizontalPager(
                         state = pager,
                         modifier = Modifier.fillMaxSize(),
-                        userScrollEnabled = !detailsOpen && !scrubbing,
+                        userScrollEnabled = !detailsOpen && !scrubbing && !imageZoomed && !livePlaying,
                     ) { page ->
                         val photo = photos[page]
                         if (photo.isVideo) {
@@ -229,9 +267,24 @@ fun ViewerScreen(state: GalleryUiState, vm: GalleryViewModel, screen: Screen.Vie
                         } else {
                             PhotoPage(
                                 photo = photo,
+                                isActive = photo.id == current.id,
                                 rotationDeg = if (photo.id == current.id) rotationDeg else 0,
+                                livePlayable = photo.looksLikeLivePhoto && photo.id == current.id,
                                 onTap = {
                                     if (!detailsOpen && !scrubbing) controlsVisible = !controlsVisible
+                                },
+                                onLivePressStart = {
+                                    if (photo.id == current.id && !detailsOpen && !imageZoomed) {
+                                        Haptics.perform(view, strong = false)
+                                        livePlaying = true
+                                        vm.prepareLivePhoto(photo)
+                                    }
+                                },
+                                onLivePressEnd = {
+                                    if (photo.id == current.id) livePlaying = false
+                                },
+                                onZoomChanged = { zoomed ->
+                                    if (photo.id == current.id) imageZoomed = zoomed
                                 },
                             )
                         }
@@ -252,7 +305,7 @@ fun ViewerScreen(state: GalleryUiState, vm: GalleryViewModel, screen: Screen.Vie
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         GlassCircleButton(
-                            onClick = { if (detailsOpen) detailsOpen = false else vm.closeViewer() },
+                            onClick = { if (detailsOpen) detailsOpen = false else closeWithHero() },
                             backdrop = backdrop,
                             redraw = redraw,
                             size = 44.dp,
@@ -260,7 +313,7 @@ fun ViewerScreen(state: GalleryUiState, vm: GalleryViewModel, screen: Screen.Vie
                             Icon(
                                 painter = painterResource(R.drawable.ic_lucide_arrow_left),
                                 contentDescription = "返回",
-                                tint = Color(0xFF1A1A1E),
+                                tint = Ink,
                                 modifier = Modifier.size(20.dp),
                             )
                         }
@@ -268,7 +321,10 @@ fun ViewerScreen(state: GalleryUiState, vm: GalleryViewModel, screen: Screen.Vie
                             DateCapsule(photo = current, backdrop = backdrop, redraw = redraw)
                         }
                         GlassCircleButton(
-                            onClick = { rotationDeg += 90 },
+                            onClick = {
+                                Haptics.perform(view, strong = false)
+                                rotationDeg += 90
+                            },
                             backdrop = backdrop,
                             redraw = redraw,
                             size = 44.dp,
@@ -276,7 +332,7 @@ fun ViewerScreen(state: GalleryUiState, vm: GalleryViewModel, screen: Screen.Vie
                             Icon(
                                 painter = painterResource(R.drawable.ic_lucide_rotate_cw),
                                 contentDescription = "旋转",
-                                tint = Color(0xFF1A1A1E),
+                                tint = Ink,
                                 modifier = Modifier.size(19.dp),
                             )
                         }
@@ -300,9 +356,62 @@ fun ViewerScreen(state: GalleryUiState, vm: GalleryViewModel, screen: Screen.Vie
                     )
                 }
 
+                // 实况照片入口
+                if (current.looksLikeLivePhoto && !current.isVideo && controlsShown && !detailsOpen && !scrubbing && !livePlaying) {
+                    val live = state.livePhoto
+                    val preparingLive = live.photoId == current.id && live.preparing
+                    val pulse = rememberInfiniteTransition(label = "livePulse")
+                    val dotAlpha by pulse.animateFloat(
+                        initialValue = 0.35f,
+                        targetValue = 1f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(900, easing = FastOutSlowInEasing),
+                            repeatMode = RepeatMode.Reverse,
+                        ),
+                        label = "liveDot",
+                    )
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 16.dp, bottom = navBottom + 84.dp)
+                            .shadow(8.dp, RoundedCornerShape(percent = 50), clip = false, ambientColor = Color(0x22000000), spotColor = Color(0x33000000))
+                            .clip(RoundedCornerShape(percent = 50))
+                            .background(Color.White.copy(alpha = 0.86f))
+                            .border(1.dp, Color.White.copy(alpha = 0.95f), RoundedCornerShape(percent = 50))
+                            .clickable {
+                                Haptics.perform(view, strong = false)
+                                livePlaying = true
+                                vm.prepareLivePhoto(current)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .graphicsLayer { alpha = dotAlpha }
+                                .background(Color(0xFF3F6DF2), RoundedCornerShape(percent = 50)),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (preparingLive) "实况加载中…" else "实况",
+                            color = Ink,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            painter = painterResource(R.drawable.ic_lucide_play),
+                            contentDescription = "播放实况照片",
+                            tint = Ink.copy(alpha = 0.72f),
+                            modifier = Modifier.size(11.dp),
+                        )
+                    }
+                }
+
                 // 底部悬浮操作栏 + 独立下载按钮（同高 52dp）
                 OverlayVisibility(
-                    visible = controlsShown && !detailsOpen && !scrubbing,
+                    visible = controlsShown && !detailsOpen && !scrubbing && !livePlaying,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = navBottom + 18.dp)
@@ -349,6 +458,24 @@ fun ViewerScreen(state: GalleryUiState, vm: GalleryViewModel, screen: Screen.Vie
                     }
                 }
 
+
+                val liveReady = livePlaying && state.livePhoto.photoId == current.id &&
+                    !state.livePhoto.preparing && state.livePhoto.path != null
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = liveReady,
+                    enter = fadeIn(tween(180)),
+                    exit = fadeOut(tween(120)),
+                    modifier = Modifier.matchParentSize(),
+                ) {
+                    state.livePhoto.path?.let { livePath ->
+                        LivePhotoPlayback(
+                            path = livePath,
+                            rotationDeg = if (current.id == state.livePhoto.photoId) rotationDeg else 0,
+                            onFinished = { livePlaying = false },
+                            modifier = Modifier.matchParentSize(),
+                        )
+                    }
+                }
             }
 
             // 详情面板：从底部弹出并将上方媒体区域顶上去
@@ -363,7 +490,12 @@ fun ViewerScreen(state: GalleryUiState, vm: GalleryViewModel, screen: Screen.Vie
                     shrinkTowards = Alignment.Bottom,
                 ) + slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it / 4 },
             ) {
-                PhotoDetailsPanel(photo = current, isFavorite = favorite, onClose = { detailsOpen = false })
+                PhotoDetailsPanel(
+                    photo = current,
+                    isFavorite = favorite,
+                    actualSize = state.actualSizes[current.id],
+                    onClose = { detailsOpen = false },
+                )
             }
         }
     }
@@ -371,7 +503,7 @@ fun ViewerScreen(state: GalleryUiState, vm: GalleryViewModel, screen: Screen.Vie
     if (deleteConfirm) {
         AlertDialog(
             onDismissRequest = { deleteConfirm = false },
-            containerColor = Color.White,
+            containerColor = DialogBg,
             title = {
                 Text(
                     "删除这个${if (current.isVideo) "视频" else "照片"}？",
@@ -381,7 +513,7 @@ fun ViewerScreen(state: GalleryUiState, vm: GalleryViewModel, screen: Screen.Vie
             },
             text = {
                 Text(
-                    "将移入小米云相册的回收站（可在小米云相册中恢复）。",
+                    "将移入小米云相册的回收站（可在设置 → 回收站或小米云相册中恢复）。",
                     color = InkSecondary,
                     fontSize = 14.sp,
                 )
@@ -404,22 +536,138 @@ fun ViewerScreen(state: GalleryUiState, vm: GalleryViewModel, screen: Screen.Vie
 }
 
 @Composable
-private fun PhotoPage(photo: Photo, rotationDeg: Int, onTap: () -> Unit) {
-    val image = rememberRemoteImage(photo.bigThumbnail ?: photo.thumbnail, reqWidth = 1080)
+private fun PhotoPage(
+    photo: Photo,
+    isActive: Boolean,
+    rotationDeg: Int,
+    onTap: () -> Unit,
+    livePlayable: Boolean = false,
+    onLivePressStart: () -> Unit = {},
+    onLivePressEnd: () -> Unit = {},
+    onZoomChanged: (Boolean) -> Unit = {},
+) {
+    val image = rememberRemoteImage(photo.bigThumbnail ?: photo.thumbnail, reqWidth = 1080, cacheKey = "big:${photo.id}")
+    val scope = rememberCoroutineScope()
+    var scale by remember(photo.id, rotationDeg) { mutableFloatStateOf(1f) }
+    var offset by remember(photo.id, rotationDeg) { mutableStateOf(Offset.Zero) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    var zoomJob by remember(photo.id) { mutableStateOf<Job?>(null) }
+    var liveHeld by remember(photo.id) { mutableStateOf(false) }
+
+    fun clampOffset(value: Offset, s: Float): Offset {
+        val maxX = containerSize.width * (s - 1f) / 2f
+        val maxY = containerSize.height * (s - 1f) / 2f
+        return Offset(value.x.coerceIn(-maxX, maxX), value.y.coerceIn(-maxY, maxY))
+    }
+
+    val transformableState = rememberTransformableState { zoomChange, panChange, _ ->
+        val newScale = (scale * zoomChange).coerceIn(1f, 5f)
+        if (newScale <= 1.01f) {
+            scale = 1f
+            offset = Offset.Zero
+            onZoomChanged(false)
+        } else {
+            val newOffset = clampOffset(offset + panChange, newScale)
+            scale = newScale
+            offset = newOffset
+            onZoomChanged(true)
+        }
+    }
+    LaunchedEffect(photo.id, rotationDeg, isActive) {
+        if (!isActive) {
+            scale = 1f
+            offset = Offset.Zero
+            onZoomChanged(false)
+        }
+    }
+    LaunchedEffect(photo.id, rotationDeg) { onZoomChanged(false) }
+    DisposableEffect(photo.id) {
+        onDispose { onZoomChanged(false) }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .onSizeChanged { containerSize = it }
+            .transformable(
+                state = transformableState,
+                canPan = { scale > 1.01f },
+                lockRotationOnZoomPan = true,
+            )
             .pointerInput(photo.id) {
-                detectTapGestures { onTap() }
+                detectTapGestures(
+                    onTap = { onTap() },
+                    onLongPress = {
+                        if (livePlayable && scale <= 1.01f) {
+                            liveHeld = true
+                            onLivePressStart()
+                        }
+                    },
+                    onDoubleTap = { pos ->
+                        val zoomOut = scale > 1.01f
+                        val targetScale = if (zoomOut) 1f else 2.5f
+                        val targetOffset = if (zoomOut) {
+                            Offset.Zero
+                        } else {
+                            val center = Offset(containerSize.width / 2f, containerSize.height / 2f)
+                            clampOffset(
+                                Offset(
+                                    (center.x - pos.x) * (targetScale - 1f),
+                                    (center.y - pos.y) * (targetScale - 1f),
+                                ),
+                                targetScale,
+                            )
+                        }
+                        onZoomChanged(!zoomOut)
+                        zoomJob?.cancel()
+                        zoomJob = scope.launch {
+                            val startScale = scale
+                            val startOffset = offset
+                            val scaleAnim = Animatable(startScale)
+                            val offsetAnim = Animatable(startOffset, Offset.VectorConverter)
+                            val spec = tween<Float>(260, easing = FastOutSlowInEasing)
+                            coroutineScope {
+                                launch {
+                                    scaleAnim.animateTo(targetScale, spec) { scale = value }
+                                }
+                                launch {
+                                    offsetAnim.animateTo(targetOffset, tween(260, easing = FastOutSlowInEasing)) { offset = value }
+                                }
+                            }
+                        }
+                    },
+                )
+            }
+            .pointerInput(photo.id) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Final)
+                        if (liveHeld && event.changes.none { it.pressed }) {
+                            liveHeld = false
+                            onLivePressEnd()
+                        }
+                    }
+                }
             },
         contentAlignment = Alignment.Center,
     ) {
         if (image != null) {
-            RotatedFitImage(
-                bitmap = image,
-                rotationDeg = rotationDeg,
-                contentDescription = photo.displayName,
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = offset.x
+                        translationY = offset.y
+                    },
+            ) {
+                RotatedFitImage(
+                    bitmap = image,
+                    rotationDeg = rotationDeg,
+                    contentDescription = photo.displayName,
+                )
+            }
         } else {
             CircularProgressIndicator(
                 modifier = Modifier.size(26.dp),
@@ -521,6 +769,12 @@ class VideoPlaybackController {
     var videoH by mutableIntStateOf(0)
     var scrubbing by mutableStateOf(false)
     var previewMs by mutableLongStateOf(0L)
+    var boosting by mutableStateOf(false)
+    private var resumeAfterScrub = false
+    private var resumeOnSeekComplete = false
+    private var pendingSeekMs = 0L
+    private var lastSeekStarted = -1L
+    private var seekInFlight = false
 
     fun attach(view: TextureView, path: String) {
         if (attachedView === view && currentPath == path && (player != null || prepared)) return
@@ -577,6 +831,34 @@ class VideoPlaybackController {
                 playing = false
                 true
             }
+            p.setOnSeekCompleteListener {
+                seekInFlight = false
+                if (scrubbing) {
+                    if (pendingSeekMs != lastSeekStarted) pumpSeek()
+                } else if (pendingSeekMs != lastSeekStarted) {
+                    val target = pendingSeekMs
+                    lastSeekStarted = target
+                    seekInFlight = true
+                    runCatching { p.seekTo(target, MediaPlayer.SEEK_CLOSEST) }
+                        .onFailure {
+                            seekInFlight = false
+                            resumeOnSeekComplete = false
+                        }
+                } else if (resumeOnSeekComplete) {
+                    resumeOnSeekComplete = false
+                    if (resumeAfterScrub && prepared && !ended) {
+                        runCatching {
+                            val params = p.playbackParams
+                            params.speed = 1f
+                            params.pitch = 1f
+                            p.playbackParams = params
+                            p.start()
+                        }
+                        playing = true
+                    }
+                    resumeAfterScrub = false
+                }
+            }
             p.prepareAsync()
             player = p
             surface = sf
@@ -593,6 +875,7 @@ class VideoPlaybackController {
     fun togglePlay() {
         val p = player ?: return
         if (!prepared || failed) return
+        resumeOnSeekComplete = false
         try {
             when {
                 ended -> {
@@ -629,26 +912,82 @@ class VideoPlaybackController {
         }
     }
 
+    fun setBoost(active: Boolean) {
+        if (boosting == active) return
+        boosting = active
+        val p = player
+        if (p == null || !prepared || failed) return
+        val wasPlaying = playing
+        runCatching {
+            val params = p.playbackParams
+            params.speed = if (active) 2f else 1f
+            params.pitch = 1f
+            p.playbackParams = params
+            if (!wasPlaying) p.pause()
+        }
+        playing = wasPlaying
+    }
+
+    private fun pumpSeek() {
+        val p = player ?: return
+        if (!prepared || failed || !scrubbing) return
+        if (seekInFlight) return
+        val target = pendingSeekMs
+        if (target == lastSeekStarted) return
+        lastSeekStarted = target
+        seekInFlight = true
+        runCatching { p.seekTo(target, MediaPlayer.SEEK_CLOSEST) }
+            .onFailure { seekInFlight = false }
+    }
+
     fun startScrub() {
+        val p = player
         scrubbing = true
         previewMs = positionMs
+        pendingSeekMs = previewMs
+        lastSeekStarted = -1L
+        seekInFlight = false
+        resumeOnSeekComplete = false
+        resumeAfterScrub = playing
+        if (p != null && prepared && playing) {
+            runCatching { p.pause() }
+            playing = false
+        }
     }
 
     fun scrubBy(deltaMs: Long) {
         previewMs = (previewMs + deltaMs).coerceIn(0L, durationMs)
+        pendingSeekMs = previewMs
+        pumpSeek()
     }
 
     fun endScrub() {
         val p = player
+        val wantResume = resumeAfterScrub && previewMs < durationMs
+        resumeAfterScrub = false
+        scrubbing = false
         if (p != null && prepared) {
-            runCatching { p.seekTo(previewMs, MediaPlayer.SEEK_CLOSEST) }
             positionMs = previewMs
             if (previewMs < durationMs) ended = false
+            pendingSeekMs = previewMs
+            resumeOnSeekComplete = wantResume
+            if (!wantResume) playing = false
+            if (!seekInFlight) {
+                lastSeekStarted = previewMs
+                seekInFlight = true
+                runCatching { p.seekTo(previewMs, MediaPlayer.SEEK_CLOSEST) }
+                    .onFailure {
+                        seekInFlight = false
+                        resumeOnSeekComplete = false
+                    }
+            }
         }
-        scrubbing = false
     }
 
     fun release() {
+        resumeOnSeekComplete = false
+        resumeAfterScrub = false
+        scrubbing = false
         releasePlayer()
         attachedView = null
         currentPath = null
@@ -661,6 +1000,9 @@ class VideoPlaybackController {
         positionMs = 0L
         durationMs = 0L
         scrubbing = false
+        boosting = false
+        seekInFlight = false
+        resumeOnSeekComplete = false
         runCatching { player?.release() }
         player = null
         runCatching { surface?.release() }
@@ -722,7 +1064,7 @@ private fun VideoIdleCover(photo: Photo, rotationDeg: Int, onPlay: () -> Unit, o
             .pointerInput(photo.id) { detectTapGestures { onTap() } },
         contentAlignment = Alignment.Center,
     ) {
-        val image = rememberRemoteImage(photo.bigThumbnail ?: photo.thumbnail, reqWidth = 1080)
+        val image = rememberRemoteImage(photo.bigThumbnail ?: photo.thumbnail, reqWidth = 1080, cacheKey = "big:${photo.id}")
         if (image != null) {
             RotatedFitImage(
                 bitmap = image,
@@ -740,7 +1082,7 @@ private fun VideoIdleCover(photo: Photo, rotationDeg: Int, onPlay: () -> Unit, o
         ) {
             PlayPauseSwitch(
                 playing = false,
-                tint = Ink,
+                tint = Color(0xFF18191D),
                 size = 28.dp,
             )
         }
@@ -762,7 +1104,7 @@ private fun VideoCoverPage(
             .pointerInput(photo.id) { detectTapGestures { onTap() } },
         contentAlignment = Alignment.Center,
     ) {
-        val image = rememberRemoteImage(photo.bigThumbnail ?: photo.thumbnail, reqWidth = 1080)
+        val image = rememberRemoteImage(photo.bigThumbnail ?: photo.thumbnail, reqWidth = 1080, cacheKey = "big:${photo.id}")
         if (image != null) {
             RotatedFitImage(
                 bitmap = image,
@@ -775,7 +1117,7 @@ private fun VideoCoverPage(
             modifier = Modifier
                 .padding(24.dp)
                 .clip(RoundedCornerShape(22.dp))
-                .background(Color.White.copy(alpha = 0.88f))
+                .background(DialogBg.copy(alpha = 0.92f))
                 .padding(horizontal = 24.dp, vertical = 18.dp),
         ) {
             if (onRetry == null) {
@@ -870,8 +1212,38 @@ private fun VideoSurface(
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .pointerInput(Unit) { detectTapGestures { onTap() } }
+                .pointerInput(controller) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                            waitForUpOrCancellation()
+                        }
+                        if (up == null) {
+                            controller.setBoost(true)
+                            try {
+                                waitForUpOrCancellation()
+                            } finally {
+                                controller.setBoost(false)
+                            }
+                        } else {
+                            onTap()
+                        }
+                    }
+                }
         )
+        if (controller.boosting) {
+            val statusBarTop = with(LocalDensity.current) { WindowInsets.statusBars.getTop(this).toDp() }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = statusBarTop + 64.dp)
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+            ) {
+                Text("2x 倍速播放中", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
         if (!controller.prepared && !controller.failed) {
             CircularProgressIndicator(
                 modifier = Modifier.size(28.dp),
@@ -938,12 +1310,12 @@ private fun PlayPauseSwitch(
         }
 
         // 播放三角（第 4 点在左边上，与起点重合以保持四点结构）
-        val play1 = listOf(p(5.2f, 4.9f), p(19.0f, 12.0f), p(5.2f, 19.1f), p(5.2f, 12.0f))
+        val play1 = listOf(p(5.4f, 5.7f), p(19.2f, 12.0f), p(5.4f, 18.3f), p(5.4f, 12.0f))
         val pause1 = listOf(p(6f, 5f), p(10f, 5f), p(10f, 19f), p(6f, 19f))
         val hidden2 = listOf(p(10.5f, 12f), p(10.5f, 12f), p(10.5f, 12f), p(10.5f, 12f))
         val pause2 = listOf(p(14f, 5f), p(18f, 5f), p(18f, 19f), p(14f, 19f))
 
-        val rPlay = 2.4f * s
+        val rPlay = 2.0f * s
         val rPause = 1.9f * s
         val clampedMorph = morph.coerceIn(0f, 1f)
         val mixed1 = play1.indices.map { lerp(play1[it], pause1[it], morph) }
@@ -1281,12 +1653,17 @@ private fun ActionItem(
     tint: Color = Ink,
     enabled: Boolean = true,
     onClick: () -> Unit,
+ 
 ) {
+    val view = LocalView.current
     Column(
         modifier = modifier
             .height(48.dp)
             .clip(RoundedCornerShape(16.dp))
-            .clickable(enabled = enabled, onClick = onClick),
+            .clickable(enabled = enabled) {
+                Haptics.perform(view, strong = label == "删除")
+                onClick()
+            },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -1378,13 +1755,13 @@ private fun DownloadCircle(
 // ------------------------------------------------------------------ details
 
 @Composable
-private fun PhotoDetailsPanel(photo: Photo, isFavorite: Boolean, onClose: () -> Unit) {
+private fun PhotoDetailsPanel(photo: Photo, isFavorite: Boolean, actualSize: Long?, onClose: () -> Unit) {
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
-            .background(Color.White)
+            .background(PageBg)
             .padding(top = 10.dp)
             .padding(bottom = navBottom + 12.dp),
     ) {
@@ -1394,7 +1771,7 @@ private fun PhotoDetailsPanel(photo: Photo, isFavorite: Boolean, onClose: () -> 
                 .width(38.dp)
                 .height(4.dp)
                 .clip(RoundedCornerShape(percent = 50))
-                .background(Color(0xFFD8D8DE))
+                .background(DividerColor)
         )
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
@@ -1422,7 +1799,16 @@ private fun PhotoDetailsPanel(photo: Photo, isFavorite: Boolean, onClose: () -> 
         ) {
             DetailRow("文件名", photo.displayName)
             DetailRow("类型", if (photo.isVideo) "视频" else "图片", second = photo.mimeType)
-            DetailRow("大小", formatBytes(photo.size))
+            val shownSize = actualSize ?: photo.size
+            DetailRow(
+                "大小",
+                formatBytes(shownSize),
+                second = if (photo.looksLikeLivePhoto && actualSize == null && photo.size > 0) {
+                    "云端记录值可能仅包含静态图"
+                } else if (photo.looksLikeLivePhoto && actualSize != null && shownSize != photo.size) {
+                    "实况原图（含内嵌视频）"
+                } else null,
+            )
             if (photo.width > 0 && photo.height > 0) {
                 DetailRow("分辨率", "${photo.width} × ${photo.height}")
             }
@@ -1453,7 +1839,7 @@ private fun PhotoDetailsPanel(photo: Photo, isFavorite: Boolean, onClose: () -> 
                     DetailRow("转码状态", photo.videoTranscodingStatus)
                 }
             }
-            DetailRow("实况照片", if (photo.isLivePhoto) "是" else "否")
+            DetailRow("实况照片", if (photo.looksLikeLivePhoto) "是" else "否")
             DetailRow("云端收藏", if (photo.isFavorite) "是" else "否")
             DetailRow("本机收藏", if (isFavorite) "已收藏" else "未收藏")
             if (photo.status.isNotBlank()) {
@@ -1532,5 +1918,116 @@ private fun DateCapsule(photo: Photo, backdrop: BackdropState, redraw: State<Int
                 color = InkSecondary,
             )
         }
+    }
+}
+
+
+@Composable
+private fun LivePhotoPlayback(
+    path: String,
+    rotationDeg: Int,
+    onFinished: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var container by remember { mutableStateOf(IntSize.Zero) }
+    var videoW by remember(path) { mutableIntStateOf(0) }
+    var videoH by remember(path) { mutableIntStateOf(0) }
+    var ready by remember(path) { mutableStateOf(false) }
+    val density = LocalDensity.current
+    val angle by animateFloatAsState(
+        targetValue = rotationDeg.toFloat(),
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
+        label = "liveRotateAngle",
+    )
+    val frameAlpha by animateFloatAsState(
+        targetValue = if (ready) 1f else 0f,
+        animationSpec = tween(180),
+        label = "liveFrameFade",
+    )
+    val sideways = ((rotationDeg / 90) % 2) != 0
+    val videoModifier = if (videoW > 0 && videoH > 0 && container.width > 0 && container.height > 0) {
+        val dispW = if (sideways) videoH.toFloat() else videoW.toFloat()
+        val dispH = if (sideways) videoW.toFloat() else videoH.toFloat()
+        val scale = minOf(container.width.toFloat() / dispW, container.height.toFloat() / dispH)
+        val w = (videoW * scale).toInt().coerceAtLeast(1)
+        val h = (videoH * scale).toInt().coerceAtLeast(1)
+        with(density) {
+            Modifier
+                .size(w.toDp(), h.toDp())
+                .graphicsLayer {
+                    rotationZ = angle
+                    alpha = frameAlpha
+                }
+        }
+    } else {
+        Modifier.fillMaxSize().graphicsLayer { alpha = frameAlpha }
+    }
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onSizeChanged { container = it }
+            .background(Color.Transparent)
+            .pointerInput(path) {
+                detectTapGestures { onFinished() }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        AndroidView(
+            modifier = videoModifier,
+            factory = { ctx ->
+                TextureView(ctx).apply {
+                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        private var player: MediaPlayer? = null
+                        private var surface: Surface? = null
+
+                        private fun releasePlayer() {
+                            runCatching { player?.release() }
+                            player = null
+                            runCatching { surface?.release() }
+                            surface = null
+                        }
+
+                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+                            releasePlayer()
+                            runCatching {
+                                val s = Surface(st)
+                                val mp = MediaPlayer()
+                                mp.setDataSource(path)
+                                mp.setSurface(s)
+                                mp.isLooping = false
+                                mp.setOnVideoSizeChangedListener { _, vw, vh ->
+                                    videoW = vw
+                                    videoH = vh
+                                }
+                                mp.setOnPreparedListener { p ->
+                                    videoW = p.videoWidth
+                                    videoH = p.videoHeight
+                                    p.start()
+                                }
+                                mp.setOnCompletionListener { onFinished() }
+                                mp.setOnErrorListener { _, _, _ ->
+                                    onFinished()
+                                    true
+                                }
+                                mp.prepareAsync()
+                                player = mp
+                                surface = s
+                            }.onFailure { onFinished() }
+                        }
+
+                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {}
+
+                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                            releasePlayer()
+                            return true
+                        }
+
+                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) {
+                            if (!ready) ready = true
+                        }
+                    }
+                }
+            },
+        )
     }
 }

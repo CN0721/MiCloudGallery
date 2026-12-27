@@ -100,7 +100,12 @@ class GalleryApi(private val store: CredentialStore) {
 
     // ------------------------------------------------------------- download
 
-    fun downloadOriginal(photo: Photo, sink: OutputStream, onProgress: (Long, Long) -> Unit) {
+    fun downloadOriginal(
+        photo: Photo,
+        sink: OutputStream,
+        isCancelled: () -> Boolean = { false },
+        onProgress: (Long, Long) -> Unit,
+    ) {
         ensureReady()
         val data = gated {
             request(
@@ -142,6 +147,7 @@ class GalleryApi(private val store: CredentialStore) {
             val buf = ByteArray(64 * 1024)
             var done = 0L
             while (true) {
+                if (isCancelled()) throw kotlinx.coroutines.CancellationException("下载已取消")
                 val n = source.read(buf)
                 if (n < 0) break
                 sink.write(buf, 0, n)
@@ -154,12 +160,357 @@ class GalleryApi(private val store: CredentialStore) {
         }
     }
 
+    /**
+     * 断点续传下载到临时文件，并在完成后校验大小与 SHA-1。
+     * 服务器不支持 Range（返回 200）时会自动从头写入。
+     */
+    fun downloadToFile(
+        photo: Photo,
+        target: File,
+        resume: Boolean = true,
+        isCancelled: () -> Boolean = { false },
+        onProgress: (Long, Long) -> Unit,
+    ): File {
+        ensureReady()
+        val data = gated {
+            request(
+                "GET", "/gallery/storage",
+                mapOf("ts" to now(), "id" to photo.id, "callBack" to "dl"),
+                null,
+            )
+        }
+        val lookupUrl = data?.text("url").orEmpty()
+        if (lookupUrl.isBlank()) throw ApiException("未获取到下载地址")
+        val targetJson = parseJsonp(httpGetText(lookupUrl))
+        val fileUrl = targetJson.text("url")
+        val meta = targetJson.text("meta")
+        if (fileUrl.isBlank() || meta.isBlank()) throw ApiException("下载地址解析失败")
+
+        target.parentFile?.mkdirs()
+        val existing = if (resume && target.isFile) target.length().coerceAtLeast(0L) else 0L
+        val headers = mutableMapOf("User-Agent" to UA)
+        if (existing > 0) headers["Range"] = "bytes=$existing-"
+        val conn = Http.open(
+            fileUrl,
+            HttpOptions(
+                method = "POST",
+                headers = headers,
+                form = "meta=" + enc(meta),
+                connectTimeoutMs = 20_000,
+                readTimeoutMs = 120_000,
+            ),
+        )
+        try {
+            val code = conn.responseCode
+            if (code == 416 && existing > 0) {
+                throw ApiException("断点位置无效，需要重新下载", 416)
+            }
+            if (code != 206 && code !in 200..299) throw ApiException("下载失败（HTTP $code）", code)
+            val contentType = conn.contentType.orEmpty()
+            if (contentType.startsWith("application/json") || contentType.startsWith("text/")) {
+                val msg = conn.errorStream?.use { Http.readAll(it).toString(Charsets.UTF_8) }
+                    ?: conn.inputStream.use { Http.readAll(it).toString(Charsets.UTF_8) }
+                throw ApiException("下载失败：${msg.take(200)}")
+            }
+            val append = code == 206 && existing > 0
+            val startOffset = if (append) existing else 0L
+            var total = when {
+                append -> parseContentRangeTotal(conn.getHeaderField("Content-Range"))
+                    ?: conn.contentLengthLong.takeIf { it > 0 }?.plus(startOffset)
+                    ?: photo.size
+                else -> conn.contentLengthLong.takeIf { it > 0 } ?: photo.size
+            }
+            if (total <= 0L) total = photo.size
+            RandomAccessFile(target, "rw").use { raf ->
+                if (!append) raf.setLength(0)
+                raf.seek(startOffset)
+                var done = startOffset
+                conn.inputStream.use { source ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        if (isCancelled()) throw kotlinx.coroutines.CancellationException("下载已取消")
+                        val n = source.read(buf)
+                        if (n < 0) break
+                        raf.write(buf, 0, n)
+                        done += n
+                        onProgress(done, total)
+                    }
+                }
+            }
+        } finally {
+            conn.disconnect()
+        }
+        if (isCancelled()) throw kotlinx.coroutines.CancellationException("下载已取消")
+        val len = target.length()
+        val liveCandidate = photo.looksLikeLivePhoto
+        if (photo.size > 0L && len != photo.size) {
+            if (!liveCandidate || len < photo.size) {
+                throw ApiException("下载不完整：已下载 $len 字节，应为 ${photo.size} 字节")
+            }
+        }
+        if (photo.sha1.isNotBlank()) {
+            val actual = sha1File(target)
+            if (!actual.equals(photo.sha1, ignoreCase = true)) {
+                // 部分实况照片云端 sha1/size 只对应静态图，完整文件包含内嵌 MP4，允许继续后续结构解析
+                if (!liveCandidate) throw ApiException("下载校验失败：SHA-1 不一致")
+            }
+        }
+        if (liveCandidate && !fileContainsBytes(target, "ftyp")) {
+            // JSONP 下载接口对部分实况照片只返回静态图，尝试走 KSS 块下载路径取原文件
+            val kssFile = File(target.parentFile, target.name + ".kss")
+            runCatching {
+                downloadKssToFile(photo, kssFile, isCancelled) { done, total -> onProgress(done, total) }
+                if (fileContainsBytes(kssFile, "ftyp") || kssFile.length() > target.length()) {
+                    target.delete()
+                    if (!kssFile.renameTo(target)) {
+                        kssFile.copyTo(target, overwrite = true)
+                        kssFile.delete()
+                    }
+                } else {
+                    kssFile.delete()
+                }
+            }.onFailure { kssFile.delete() }
+        }
+        return target
+    }
+
+    private fun downloadKssToFile(
+        photo: Photo,
+        target: File,
+        isCancelled: () -> Boolean,
+        onProgress: (Long, Long) -> Unit,
+    ): File {
+        val data = gated {
+            request(
+                "GET", "/gallery/image/storage",
+                mapOf("ts" to now(), "id" to photo.id),
+                null,
+            )
+        }
+        val kss = data?.optJSONObject("kss") ?: throw ApiException("KSS 下载信息为空")
+        val blocks = kss.optJSONArray("blocks") ?: throw ApiException("KSS 块列表为空")
+        val keyHex = kss.text("secure_key")
+        val key = hexBytes(keyHex)
+        if (key.isEmpty()) throw ApiException("KSS 密钥无效")
+        val total = (0 until blocks.length()).sumOf { blocks.optJSONObject(it)?.long("size") ?: 0L }
+        var done = 0L
+        target.parentFile?.mkdirs()
+        target.outputStream().use { output ->
+            for (i in 0 until blocks.length()) {
+                if (isCancelled()) throw kotlinx.coroutines.CancellationException("下载已取消")
+                val block = blocks.optJSONObject(i) ?: continue
+                val urls = block.optJSONArray("urls")
+                val url = if (urls != null && urls.length() > 0) urls.optString(0) else ""
+                if (url.isBlank()) throw ApiException("KSS 块地址为空")
+                val resp = Http.execute(
+                    url,
+                    HttpOptions(headers = mapOf("User-Agent" to UA), readTimeoutMs = 120_000),
+                )
+                if (resp.code != 200) throw ApiException("KSS 下载失败（HTTP ${resp.code}）", resp.code)
+                val plain = rc4(key, resp.body)
+                val expect = block.text("sha1")
+                if (expect.isNotBlank() && !hex(java.security.MessageDigest.getInstance("SHA-1").digest(plain)).equals(expect, ignoreCase = true)) {
+                    throw ApiException("KSS 块校验失败")
+                }
+                output.write(plain)
+                done += plain.size
+                onProgress(done, total.coerceAtLeast(done))
+            }
+        }
+        return target
+    }
+
+    private fun rc4(key: ByteArray, data: ByteArray): ByteArray {
+        val s = IntArray(256) { it }
+        var j = 0
+        for (i in 0..255) {
+            j = (j + s[i] + (key[i % key.size].toInt() and 0xff)) and 0xff
+            val t = s[i]; s[i] = s[j]; s[j] = t
+        }
+        var i = 0
+        j = 0
+        val out = ByteArray(data.size)
+        for (k in data.indices) {
+            i = (i + 1) and 0xff
+            j = (j + s[i]) and 0xff
+            val t = s[i]; s[i] = s[j]; s[j] = t
+            out[k] = (data[k].toInt() xor s[(s[i] + s[j]) and 0xff]).toByte()
+        }
+        return out
+    }
+
+    private fun hexBytes(text: String): ByteArray {
+        if (text.isBlank() || text.length % 2 != 0) return ByteArray(0)
+        return ByteArray(text.length / 2) { i ->
+            text.substring(i * 2, i * 2 + 2).toIntOrNull(16)?.toByte() ?: return ByteArray(0)
+        }
+    }
+
+    private fun fileContainsBytes(file: File, needle: String): Boolean {
+        if (!file.isFile) return false
+        val pattern = needle.toByteArray(Charsets.ISO_8859_1)
+        return try {
+            file.inputStream().use { input ->
+                val buf = ByteArray(512 * 1024)
+                var carry = ByteArray(0)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    val chunk = carry + buf.copyOf(n)
+                    outer@ for (i in 0..(chunk.size - pattern.size)) {
+                        for (k in pattern.indices) {
+                            if (chunk[i + k] != pattern[k]) continue@outer
+                        }
+                        return true
+                    }
+                    carry = if (chunk.size >= pattern.size) chunk.copyOfRange(chunk.size - pattern.size, chunk.size) else chunk
+                }
+            }
+            false
+        } catch (t: Throwable) {
+            false
+        }
+    }
+
+    private fun parseContentRangeTotal(header: String?): Long? {
+        if (header.isNullOrBlank()) return null
+        val slash = header.lastIndexOf('/')
+        if (slash < 0) return null
+        return header.substring(slash + 1).trim().toLongOrNull()
+    }
+
+    private fun sha1File(file: File): String {
+        val md = java.security.MessageDigest.getInstance("SHA-1")
+        file.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return hex(md.digest())
+    }
+
+    // ------------------------------------------------------------- trash
+
+    fun trash(maxTag: String = "0", limit: Int = 50): TrashPage {
+        ensureReady()
+        var cursor = maxTag
+        var lastPage = false
+        val collected = ArrayList<TrashItem>()
+        var pageCount = 0
+        while (pageCount < 20) {
+            pageCount++
+            val previousCursor = cursor
+            val data = request(
+                "GET", "/gallery/deleted_v2",
+                mapOf("_dc" to now().toString(), "maxTag" to cursor, "limit" to limit.toString()),
+                null,
+            ) ?: throw ApiException("无法获取回收站")
+            val arr = data.optJSONArray("content")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val photo = parsePhoto(o)
+                    if (photo.id.isBlank()) continue
+                    collected.add(
+                        TrashItem(
+                            photo = photo,
+                            tag = o.text("tag"),
+                            deleteTime = o.long("deleteTime"),
+                        )
+                    )
+                }
+            }
+            lastPage = data.optBoolean("lastPage", true)
+            val next = data.text("syncTag").ifBlank { cursor }
+            cursor = next
+            if (lastPage || next == previousCursor) break
+            // 与官方回收站前端一致：首次打开(maxTag=0)一路跟 syncTag 拉完全部页；
+            // “加载更多”只拉一页，避免一次请求过深。
+            if (maxTag != "0" && collected.isNotEmpty()) break
+        }
+        return TrashPage(
+            items = collected.distinctBy { it.photo.id },
+            isLastPage = lastPage,
+            nextCursor = cursor,
+        )
+    }
+
+    fun restoreTrashPhoto(id: String, tag: String, userId: String?): Photo? {
+        val form = mutableMapOf("id" to id, "tag" to tag)
+        if (!userId.isNullOrBlank()) form["uuid"] = userId
+        val data = request("POST", "/gallery/info/recovery", null, form)
+        return data?.optJSONObject("content")?.let { parsePhoto(it) }
+    }
+
+    fun purgeTrashPhoto(id: String, ckey: String, userId: String?): Boolean {
+        val form = mutableMapOf("id" to id, "ckey" to ckey)
+        if (!userId.isNullOrBlank()) form["uuid"] = userId
+        request("POST", "/gallery/info/purge", null, form)
+        return true
+    }
+
     // --------------------------------------------------------- account / quota
 
     fun storageQuota(): AccountStorage {
         val data = request("GET", "/status/alldetail", mapOf("ts" to now()), null)
             ?: throw ApiException("无法获取云空间信息")
-        return AccountStorage(used = data.long("used"), total = data.long("totalQuota"))
+        return AccountStorage(
+            used = data.long("used"),
+            total = data.long("totalQuota"),
+            usedDetail = parseStorageDetail(data.opt("usedDetail")),
+            totalDetail = parseStorageDetail(data.opt("totalDetail")),
+            level = parseAccountLevel(data.opt("level")),
+        )
+    }
+
+    private fun parseStorageDetail(raw: Any?): List<AccountStorageDetail> {
+        val out = ArrayList<AccountStorageDetail>()
+        fun add(text: String, size: Long) {
+            if (size > 0L && text.isNotBlank()) out.add(AccountStorageDetail(text = text, size = size))
+        }
+        when (raw) {
+            is JSONObject -> {
+                val keys = raw.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    when (val v = raw.opt(key)) {
+                        is JSONObject -> {
+                            val text = listOf("text", "name", "title").firstNotNullOfOrNull { k ->
+                                v.text(k).takeIf { it.isNotBlank() }
+                            } ?: key
+                            val size = v.long("size").let { if (it > 0L) it else v.long("used") }
+                            add(text, size)
+                        }
+                        is Number -> add(key, v.toLong())
+                    }
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until raw.length()) {
+                    val o = raw.optJSONObject(i) ?: continue
+                    val text = listOf("text", "name", "title", "type", "key")
+                        .firstNotNullOfOrNull { k -> o.text(k).takeIf { it.isNotBlank() } }
+                        ?: continue
+                    val size = o.long("size").let { if (it > 0L) it else o.long("used") }
+                    add(text, size)
+                }
+            }
+        }
+        return out.distinctBy { it.text }.sortedByDescending { it.size }
+    }
+
+    private fun parseAccountLevel(raw: Any?): String? {
+        if (raw == null || raw == JSONObject.NULL) return null
+        return when (raw) {
+            is Number -> raw.toLong().toString().takeIf { raw.toLong() > 0L }
+            is String -> raw.trim().takeIf { it.isNotEmpty() && it != "null" }
+            is JSONObject -> listOf("name", "text", "title", "level", "desc", "description")
+                .firstNotNullOfOrNull { k -> raw.text(k).takeIf { it.isNotBlank() } }
+            else -> null
+        }
     }
 
     fun accountProfile(): AccountProfileInfo {
@@ -176,7 +527,19 @@ class GalleryApi(private val store: CredentialStore) {
         val avatar = listOf("avatarUrl", "avatar", "miliaoIcon", "icon", "headImg")
             .firstNotNullOfOrNull { key -> root.text(key).takeIf { it.isNotBlank() } }
             ?.takeIf { it.startsWith("http") || it.startsWith("//") }
-        return AccountProfileInfo(nick, avatar)
+        fun pick(vararg keys: String): String? =
+            keys.firstNotNullOfOrNull { key -> root.text(key).takeIf { it.isNotBlank() } }
+        return AccountProfileInfo(
+            nickname = nick,
+            avatarUrl = avatar,
+            email = pick("email", "mail", "emailAddress"),
+            phone = pick("phone", "mobile", "phoneNumber", "miliaoPhone"),
+            region = pick("region", "location", "area", "city"),
+            birthday = pick("birthday", "birthDay"),
+            gender = pick("sex", "gender"),
+            registerTime = pick("registerTime", "ctime", "createTime", "regTime"),
+            introduce = pick("introduce", "signature", "description", "bio"),
+        )
     }
 
     fun deletePhoto(id: String) {
@@ -277,6 +640,9 @@ class GalleryApi(private val store: CredentialStore) {
             .put("sha1", wholeSha1)
             .put("size", size)
             .put("dateModified", source.dateModified)
+        if (type == "image" && looksLikeMotionPhotoFile(file)) {
+            content.put("isLivePhoto", true)
+        }
         val duration = source.durationSec
         if (type == "video" && duration != null && duration > 0) {
             content.put("duration", duration)
@@ -367,6 +733,18 @@ class GalleryApi(private val store: CredentialStore) {
         val finalId = committed?.optJSONObject("content")?.text("id").orEmpty().ifBlank { photoId }
         onProgress(1f)
         return finalId
+    }
+
+    private fun looksLikeMotionPhotoFile(file: File): Boolean {
+        return try {
+            val max = minOf(file.length(), 2L * 1024 * 1024).toInt()
+            val head = ByteArray(max)
+            FileInputStream(file).use { it.read(head) }
+            val text = head.toString(Charsets.ISO_8859_1)
+            text.contains("MicroVideo") || text.contains("MotionPhoto") || text.contains("GCamera:MotionPhoto")
+        } catch (t: Throwable) {
+            false
+        }
     }
 
     private fun hex(bytes: ByteArray): String {
@@ -665,6 +1043,27 @@ class GalleryApi(private val store: CredentialStore) {
     }
 }
 
-data class AccountStorage(val used: Long, val total: Long)
+data class AccountStorageDetail(
+    val text: String,
+    val size: Long,
+)
 
-data class AccountProfileInfo(val nickname: String?, val avatarUrl: String?)
+data class AccountStorage(
+    val used: Long,
+    val total: Long,
+    val usedDetail: List<AccountStorageDetail> = emptyList(),
+    val totalDetail: List<AccountStorageDetail> = emptyList(),
+    val level: String? = null,
+)
+
+data class AccountProfileInfo(
+    val nickname: String?,
+    val avatarUrl: String?,
+    val email: String? = null,
+    val phone: String? = null,
+    val region: String? = null,
+    val birthday: String? = null,
+    val gender: String? = null,
+    val registerTime: String? = null,
+    val introduce: String? = null,
+)

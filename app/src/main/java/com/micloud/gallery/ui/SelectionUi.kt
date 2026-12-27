@@ -1,5 +1,8 @@
 package com.micloud.gallery.ui
 
+import androidx.compose.ui.platform.LocalView
+import com.micloud.gallery.R
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -27,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,14 +44,18 @@ data class SelectionAction(val key: String, val iconRes: Int, val label: String)
 @Composable
 fun SelectionTopBar(
     count: Int,
+    total: Int,
+    allSelected: Boolean,
+    onSelectAll: () -> Unit,
     onCancel: () -> Unit,
     backdrop: BackdropState,
     redraw: State<Int>,
     modifier: Modifier = Modifier,
 ) {
+    val view = LocalView.current
     GlassSurface(
         backdrop = backdrop,
-        modifier = modifier.height(42.dp),
+        modifier = modifier.height(48.dp),
         shape = RoundedCornerShape(percent = 50),
         blurRadius = 18.dp,
         maskBrush = Brush.verticalGradient(
@@ -59,23 +67,53 @@ fun SelectionTopBar(
         shadowElevation = 8.dp,
         redraw = redraw,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "取消",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = Ink,
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
                 modifier = Modifier
-                    .clickable(onClick = onCancel)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-            )
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(percent = 50))
+                    .clickable {
+                        Haptics.perform(view, strong = false)
+                        onCancel()
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_lucide_x),
+                    contentDescription = "取消",
+                    tint = Ink,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Spacer(Modifier.width(4.dp))
             Text(
                 "已选 $count 项",
-                fontSize = 14.sp,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = Ink,
-                modifier = Modifier.padding(end = 14.dp),
             )
+            Spacer(Modifier.weight(1f))
+            if (total > 0) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(percent = 50))
+                        .clickable {
+                            Haptics.perform(view, strong = false)
+                            onSelectAll()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        if (allSelected) "取消全选" else "全选",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (allSelected) InkSecondary else Color(0xFF3F6DF2),
+                    )
+                }
+            }
         }
     }
 }
@@ -90,11 +128,12 @@ fun SelectionActionBar(
     onClick: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val view = LocalView.current
     GlassSurface(
         backdrop = backdrop,
         modifier = modifier
             .padding(bottom = navBottom + 16.dp)
-            .height(56.dp),
+            .height(62.dp),
         shape = RoundedCornerShape(percent = 50),
         blurRadius = 20.dp,
         maskBrush = Brush.verticalGradient(
@@ -107,30 +146,40 @@ fun SelectionActionBar(
         redraw = redraw,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 6.dp),
+            modifier = Modifier.padding(horizontal = 8.dp).graphicsLayer { alpha = if (enabled) 1f else 0.42f },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             actions.forEach { action ->
                 Column(
                     modifier = Modifier
-                        .width(72.dp)
-                        .height(50.dp)
-                        .clickable(enabled = enabled) { onClick(action.key) }
+                        .width(74.dp)
+                        .height(56.dp)
+                        .clickable(enabled = enabled) {
+                            Haptics.perform(view, strong = action.key == "delete")
+                            onClick(action.key)
+                        }
                         .padding(vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Ink.copy(alpha = 0.07f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Icon(
                             painter = painterResource(action.iconRes),
                             contentDescription = action.label,
-                            tint = Ink,
-                            modifier = Modifier.size(20.dp),
+                            tint = if (action.key == "delete") Color(0xFFE5484D) else Ink,
+                            modifier = Modifier.size(19.dp),
                         )
                     }
+                    Spacer(Modifier.height(3.dp))
                     Text(
                         action.label,
-                        fontSize = 10.sp,
-                        lineHeight = 11.sp,
+                        fontSize = 11.sp,
+                        lineHeight = 12.sp,
                         fontWeight = FontWeight.Medium,
                         color = Ink,
                     )
@@ -152,7 +201,7 @@ fun AlbumPickerDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color.White,
+        containerColor = DialogBg,
         title = { Text(title, color = Ink, fontWeight = FontWeight.SemiBold) },
         text = {
             Column(
@@ -223,7 +272,7 @@ fun ConfirmActionDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color.White,
+        containerColor = DialogBg,
         title = { Text(title, color = Ink, fontWeight = FontWeight.SemiBold) },
         text = { Text(text, color = InkSecondary, fontSize = 14.sp, lineHeight = 20.sp) },
         confirmButton = {

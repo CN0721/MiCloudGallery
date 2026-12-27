@@ -52,27 +52,45 @@ footer{margin-top:36px;text-align:center;color:var(--sub);font-size:12px;line-he
     </svg>
     <h1>米云相册</h1>
     <div class="tag">非官方小米云相册第三方 Android 客户端 · Kotlin + Jetpack Compose</div>
-    <div class="badge">版本 1.6.9</div>
+    <div class="badge">版本 1.7.0</div>
     <div class="actions">
-      <a class="btn btn-primary" href="/download/MiCloudGallery-1.6.9.apk">下载 APK</a>
+      <a class="btn btn-primary" href="/download/MiCloudGallery-1.7.0.apk">下载 APK</a>
       <a class="btn btn-ghost" href="https://github.com/CN0721/MiCloudGallery" target="_blank" rel="noopener">GitHub 开源仓库</a>
     </div>
-    <div class="meta">Android 10+ · 约 27.8 MB · GPL-3.0 开源</div>
+    <div class="meta">Android 10+ · 约 3.4 MB · GPL-3.0 开源</div>
   </div>
 
   <div class="cards">
-    <div class="card"><h3><span class="dot"></span>云相册浏览</h3><p>照片/视频总览、相册详情、排序筛选、按日期分组与快速滑动定位。</p></div>
-    <div class="card"><h3><span class="dot"></span>上传下载</h3><p>原图/原视频保存到相册、分块上传、批量删除、移动与复制。</p></div>
-    <div class="card"><h3><span class="dot"></span>原生播放体验</h3><p>视频播放/暂停/静音/进度拖动、90° 旋转、实况与信息详情面板。</p></div>
-    <div class="card"><h3><span class="dot"></span>应用内更新</h3><p>GitHub 与官网双源自动测速，选择更快线路下载并校验安装。</p></div>
+    <div class="card"><h3><span class="dot"></span>云相册浏览</h3><p>照片/视频总览、相册详情、四种相册外观、深色模式与快速滑动定位。</p></div>
+    <div class="card"><h3><span class="dot"></span>上传下载</h3><p>分块上传、后台批量下载断点续传、回收站、NAS（WebDAV/SMB2）与 OpenList 同步。</p></div>
+    <div class="card"><h3><span class="dot"></span>原生播放体验</h3><p>视频 2 倍速与拖动预览、实况照片、查看器缩放与一镜到底过渡。</p></div>
+    <div class="card"><h3><span class="dot"></span>应用内更新</h3><p>GitHub 与官网双源自动测速，选择更快线路下载并校验安装；支持系统分享上传与远程更新日志。</p></div>
   </div>
 
   <div class="panel">
-    <h2>更新日志 · 1.6.9</h2>
-    <div class="notes">1. 优化视频进度条拖动与展开过渡，进度轨道连续位移，不再跳变
-2. 修复已下载/未下载照片与视频切换时底部操作栏、下载按钮的跳变
-3. 重做关于页结构，新增应用内检查更新：GitHub 与官网双源自动测速并选择更快线路
-4. 播放/暂停改为 Heroicons + Tabler 圆角镂空图标并带变形动效，静音声波/叉号变形</div>
+    <h2>更新日志 · 1.7.0</h2>
+    <div class="notes"><b>重磅更新</b>
+- 新增 NAS 存储支持：支持 WebDAV 和 SMB2 目标，提供多目标管理、连接诊断、自签证书指纹信任和局域网发现，可将云照片上传至 NAS，也支持从远端下载文件。
+- 新增 OpenList 同步：支持向 OpenList 上传照片或视频，也可以下载远端文件。
+- 新增系统文件来源（SAF / DocumentsProvider）：在 QQ 等支持系统文件选择器的应用中，通过“浏览其他应用中的文件”，即可进入「米云相册」或「米云相册 · 相册」，直接浏览时间线或按相册选择云端原图、原视频。选中后会自动下载原文件并交给对应应用，实况照片也会保留完整动态数据。首次使用前，需要先在应用内打开并加载一次相册列表，以生成本地索引。
+- 新增后台批量下载：支持进度通知、断点续传、失败重试，以及文件大小和 SHA-1 校验；已经保存到相册的内容不会重复保存。
+- 新增回收站页面：可以查看小米云相册云端回收站，恢复照片或彻底删除，并支持自动翻页加载全部记录。
+- 新增「分享到米云相册」：在系统相册等应用里分享照片或视频时，可以直接选择米云相册，上传到指定相册。
+- 新增实况照片支持：自动识别 Motion Photo，长按照片即可播放内嵌动态视频，同时优化实况原图的上传与保存。
+- 查看器全面升级：新增双指缩放、双击放大，放大后可以拖动平移；进入照片时新增一镜到底过渡动画。视频支持长按 2 倍速播放，拖动进度条时可以实时预览画面，同时优化视频加载的取消逻辑和切换体验。
+- 新增深色模式：支持跟随系统、浅色、深色三种模式自由切换。
+
+<b>更多新功能</b>
+- 账号页新增会员等级标识、云空间占用明细、账号概览和卡片展开动画，账号信息与空间数据展示更加完整。
+- 相册新增列表、大图、小图、横幅四种外观，以及切换过渡动画；首页照片和相册支持左右滑动与连续悬浮导航。
+- 新增缩略图缓存开关和存储空间管理。
+- 新增触觉反馈设置、更新通道（正式版、测试版），以及启动时的更新内容弹窗；关于页新增反馈与开源许可入口。
+
+<b>体验优化</b>
+- 优化安装包体积：启用 R8 代码压缩与资源裁剪，移除无用代码和资源，安装包体积显著减小。
+- 全面提升软件流畅度：优化列表滑动、悬浮导航跟手程度、缩略图缓存命中、视频加载取消与转场动画，减少重复请求、重复绘制和卡顿。
+- 修复缩略图重复下载、重复保存的问题。
+- 优化顶栏渐变模糊、快速滑动胶囊、筛选菜单动画、账号卡片转场，以及加载、错误和空状态；修复时间线重复 key 导致的闪退和滑动卡顿。</div>
   </div>
 
   <div class="panel">
@@ -81,6 +99,7 @@ footer{margin-top:36px;text-align:center;color:var(--sub);font-size:12px;line-he
       <a class="link" href="https://github.com/CN0721/MiCloudGallery" target="_blank" rel="noopener">GitHub 源码</a>
       <a class="link" href="https://github.com/CN0721/MiCloudGallery/releases" target="_blank" rel="noopener">GitHub Releases</a>
       <a class="link" href="/update/latest.json">更新清单 latest.json</a>
+      <a class="link" href="/update/changelog.json">远程更新日志 changelog.json</a>
     </div>
   </div>
 

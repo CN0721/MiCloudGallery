@@ -42,6 +42,31 @@ object MediaSaver {
         return Saved(uri, name, relativePath)
     }
 
+    fun saveExternal(context: Context, displayName: String, mime: String, write: (OutputStream) -> Unit): Saved {
+        val resolver = context.contentResolver
+        val isVideo = mime.startsWith("video/")
+        val collection = if (isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val relativePath = (if (isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES) + "/MiCloudGallery"
+        val clean = displayName.replace('/', '_').replace('\\', '_').trim().ifBlank { "file_${System.currentTimeMillis()}" }
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, clean)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime.ifBlank { if (isVideo) "video/mp4" else "image/jpeg" })
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(collection, values) ?: throw IOException("无法在相册中创建文件")
+        try {
+            val out = resolver.openOutputStream(uri) ?: throw IOException("无法写入相册文件")
+            out.use { stream -> write(stream) }
+            val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+            resolver.update(uri, done, null, null)
+        } catch (t: Throwable) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw t
+        }
+        return Saved(uri, clean, relativePath)
+    }
+
     fun fileNameFor(photo: Photo): String {
         val mime = photo.mimeType.ifBlank { if (photo.isVideo) "video/mp4" else "image/jpeg" }
         return buildFileName(photo, mime)

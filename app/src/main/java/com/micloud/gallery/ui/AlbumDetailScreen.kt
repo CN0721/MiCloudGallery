@@ -1,5 +1,6 @@
 package com.micloud.gallery.ui
 
+import androidx.compose.foundation.layout.offset
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -86,7 +87,7 @@ fun AlbumDetailScreen(
     }
 
     val av = state.albumView?.takeIf { it.album.id == album.id }
-    val detailAlbum = av?.album ?: album
+    val detailAlbum = av?.album?.let { if (it.name.isBlank()) it.copy(name = album.name) else it } ?: album
     val density = LocalDensity.current
     val topInset = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -104,8 +105,12 @@ fun AlbumDetailScreen(
     val redraw = remember { mutableStateOf(0) }
     LaunchedEffect(scrolling) {
         if (scrolling) {
+            var frame = 0
             while (true) {
-                withFrameNanos { redraw.value++ }
+                withFrameNanos {
+                    frame++
+                    if (frame % 3 == 0) redraw.value++
+                }
             }
         } else {
             while (true) {
@@ -119,12 +124,12 @@ fun AlbumDetailScreen(
         selectedPhotos = if (photo.id in selectedPhotos) selectedPhotos - photo.id else selectedPhotos + photo.id
     }
 
-    Box(Modifier.fillMaxSize().background(Color.White)) {
+    Box(Modifier.fillMaxSize().background(PageBg)) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .backdropSource(backdrop)
-                .background(Color.White)
+                .backdropSource(backdrop, redraw)
+                .background(PageBg)
         ) {
             when {
                 av == null -> WhiteLoading("正在加载…")
@@ -160,6 +165,14 @@ fun AlbumDetailScreen(
                             togglePhoto(photo)
                         }
                     },
+                    onToggleDaySelection = { ids ->
+                        val set = ids.toSet()
+                        selectedPhotos = if (set.isNotEmpty() && set.all { it in selectedPhotos }) {
+                            selectedPhotos - set
+                        } else {
+                            selectedPhotos + set
+                        }
+                    },
                     onLoadMore = { vm.loadMoreAlbum() },
                     onRetry = { vm.loadMoreAlbum() },
                 )
@@ -169,8 +182,8 @@ fun AlbumDetailScreen(
         if (!selectionMode) {
             TopGlassFade(
                 backdrop = backdrop,
-                modifier = Modifier.fillMaxWidth().height(topInset + 74.dp),
-                blurRadius = 24.dp,
+                modifier = Modifier.fillMaxWidth().height(130.dp + topInset).offset(y = -topInset),
+                blurRadius = 14.dp,
                 redraw = redraw,
             )
 
@@ -180,16 +193,12 @@ fun AlbumDetailScreen(
                     .padding(top = topInset + 8.dp, start = 14.dp, end = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                GlassCircleButton(
-                    onClick = { vm.closeAlbum() },
-                    backdrop = backdrop,
-                    redraw = redraw,
-                ) {
+                HeaderIconButton(onClick = { vm.closeAlbum() }) {
                     Icon(
                         painter = painterResource(R.drawable.ic_lucide_arrow_left),
                         contentDescription = "返回",
-                        tint = Color(0xFF1A1A1E),
-                        modifier = Modifier.size(20.dp),
+                        tint = Ink,
+                        modifier = Modifier.size(22.dp),
                     )
                 }
                 Spacer(Modifier.width(12.dp))
@@ -198,13 +207,13 @@ fun AlbumDetailScreen(
                         .weight(1f)
                         .clip(RoundedCornerShape(10.dp))
                         .clickable(enabled = !selectionMode) {
-                            renameText = detailAlbum.name
+                            renameText = albumDisplayName(detailAlbum)
                             editingName = true
                         }
                         .padding(vertical = 2.dp),
                 ) {
                     Text(
-                        detailAlbum.name,
+                        albumDisplayName(detailAlbum),
                         fontSize = 18.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Ink,
@@ -220,19 +229,15 @@ fun AlbumDetailScreen(
                 Spacer(Modifier.width(8.dp))
                 if (!filterMorphActive) {
                     Box(Modifier.onGloballyPositioned { filterAnchor = it.boundsInRoot() }) {
-                        GlassCircleButton(
-                            onClick = {
-                                filterMorphActive = true
-                                filterOpen = true
-                            },
-                            backdrop = backdrop,
-                            redraw = redraw,
-                        ) {
+                        HeaderIconButton(onClick = {
+                            filterMorphActive = true
+                            filterOpen = true
+                        }) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_tabler_adjustments),
                                 contentDescription = "筛选",
-                                tint = Color(0xFF1A1A1E),
-                                modifier = Modifier.size(19.dp),
+                                tint = Ink,
+                                modifier = Modifier.size(21.dp),
                             )
                         }
                     }
@@ -241,15 +246,23 @@ fun AlbumDetailScreen(
                 }
             }
         } else {
+            val selTotal = state.albumView?.photos?.size ?: 0
             SelectionTopBar(
                 count = selectedPhotos.size,
+                total = selTotal,
+                allSelected = selTotal > 0 && selectedPhotos.size >= selTotal,
+                onSelectAll = {
+                    val all = state.albumView?.photos?.map { it.id }?.toSet() ?: emptySet()
+                    selectedPhotos = if (selectedPhotos.size >= all.size && all.isNotEmpty()) emptySet() else all
+                },
                 onCancel = { exitSelection() },
                 backdrop = backdrop,
                 redraw = redraw,
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = topInset + 8.dp),
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = topInset + 8.dp, start = 16.dp, end = 16.dp).fillMaxWidth(),
             )
             SelectionActionBar(
                 actions = listOf(
+                    SelectionAction("download", R.drawable.ic_lucide_download, "下载"),
                     SelectionAction("delete", R.drawable.ic_lucide_trash, "删除"),
                     SelectionAction("move", R.drawable.ic_lucide_move, "移动"),
                     SelectionAction("copy", R.drawable.ic_lucide_copy, "复制"),
@@ -260,6 +273,11 @@ fun AlbumDetailScreen(
                 enabled = !state.batchBusy && selectedPhotos.isNotEmpty(),
                 onClick = { key ->
                     when (key) {
+                        "download" -> {
+                            val list = ordered.filter { it.id in selectedPhotos }
+                            exitSelection()
+                            vm.batchDownloadPhotos(list)
+                        }
                         "delete" -> showDelete = true
                         "move", "copy" -> {
                             pickerMode = key
@@ -321,7 +339,7 @@ fun AlbumDetailScreen(
                         spotColor = Color(0x55000000),
                     )
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color.White)
+                    .background(PageBg)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -338,7 +356,7 @@ fun AlbumDetailScreen(
                     keyboardActions = KeyboardActions(onDone = {
                         val name = renameText.trim()
                         editingName = false
-                        if (name.isNotEmpty() && name != detailAlbum.name) {
+                        if (name.isNotEmpty() && name != albumDisplayName(detailAlbum)) {
                             vm.renameAlbum(detailAlbum, name)
                         }
                     }),
@@ -351,7 +369,7 @@ fun AlbumDetailScreen(
     if (showDelete) {
         ConfirmActionDialog(
             title = "删除所选 ${selectedPhotos.size} 项？",
-            text = "将移入小米云相册回收站，可在小米云相册中恢复。",
+            text = "将移入小米云相册回收站，可在设置 → 回收站或小米云相册中恢复。",
             confirmLabel = "删除",
             onConfirm = {
                 val list = ordered.filter { it.id in selectedPhotos }

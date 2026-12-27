@@ -67,7 +67,7 @@ fun LoginScreen(state: GalleryUiState, vm: GalleryViewModel) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.White)
+            .background(PageBg)
             .verticalScroll(rememberScrollState())
             .padding(top = topInset + 36.dp, bottom = bottomInset + 24.dp)
             .padding(horizontal = 26.dp),

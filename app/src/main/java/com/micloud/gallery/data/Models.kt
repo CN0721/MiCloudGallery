@@ -52,7 +52,21 @@ data class Photo(
 ) {
     val isVideo: Boolean get() = type.equals("video", ignoreCase = true)
     val displayName: String get() = fileName.ifBlank { title }.ifBlank { id }
+    val looksLikeLivePhoto: Boolean
+        get() = isLivePhoto || (!isVideo && displayName.startsWith("MVIMG_", ignoreCase = true))
 }
+
+data class TrashItem(
+    val photo: Photo,
+    val tag: String,
+    val deleteTime: Long,
+)
+
+data class TrashPage(
+    val items: List<TrashItem>,
+    val isLastPage: Boolean,
+    val nextCursor: String,
+)
 
 data class PhotoPage(
     val items: List<Photo>,

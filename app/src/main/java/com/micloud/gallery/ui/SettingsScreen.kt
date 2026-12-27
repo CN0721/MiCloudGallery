@@ -1,5 +1,13 @@
 package com.micloud.gallery.ui
 
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.foundation.border
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Switch
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -79,7 +87,12 @@ fun SettingsScreen(state: GalleryUiState, vm: GalleryViewModel) {
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(16.dp),
         ) {
-            ProfileCard(state = state, onManage = { vm.navigate(Screen.Account) }, onRefresh = { vm.refreshProfile() })
+            ProfileCard(
+                state = state,
+                onManage = { vm.navigate(Screen.Account) },
+                onStorage = { vm.navigate(Screen.Storage) },
+                onRefresh = { vm.refreshProfile() },
+            )
             SettingsGroup {
                 SettingsRow(
                     title = "上传照片/视频",
@@ -96,8 +109,32 @@ fun SettingsScreen(state: GalleryUiState, vm: GalleryViewModel) {
                 )
                 SettingsDivider()
                 SettingsRow(
+                    title = "存储空间",
+                    subtitle = "云空间与本机缓存管理",
+                    onClick = { vm.navigate(Screen.Storage) },
+                )
+                SettingsDivider()
+                SettingsRow(
+                    title = "OpenList 同步",
+                    subtitle = "与 OpenList 双向上传 / 下载",
+                    onClick = { vm.navigate(Screen.OpenList) },
+                )
+                SettingsDivider()
+                SettingsRow(
+                    title = "NAS 存储",
+                    subtitle = "WebDAV / SMB2 多目标管理与文件同步",
+                    onClick = { vm.navigate(Screen.Nas) },
+                )
+                SettingsDivider()
+                SettingsRow(
+                    title = "回收站",
+                    subtitle = "查看已删除照片，可恢复或彻底删除",
+                    onClick = { vm.openTrash() },
+                )
+                SettingsDivider()
+                SettingsRow(
                     title = "软件设置",
-                    subtitle = "缓存与刷新",
+                    subtitle = "外观、缓存与刷新",
                     onClick = { vm.navigate(Screen.AppSettings) },
                 )
                 SettingsDivider()
@@ -128,131 +165,34 @@ fun SettingsScreen(state: GalleryUiState, vm: GalleryViewModel) {
 }
 
 @Composable
-private fun ProfileCard(state: GalleryUiState, onManage: () -> Unit, onRefresh: () -> Unit) {
+private fun ProfileCard(state: GalleryUiState, onManage: () -> Unit, onStorage: () -> Unit, onRefresh: () -> Unit) {
+    val cardRadius = 26.dp
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
+            .sharedAccountBounds("account_card")
+            .clip(squircle(cardRadius))
             .background(SurfaceGray)
-            .padding(18.dp),
+            .padding(20.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            val avatar = rememberRemoteImage(state.avatarUrl, reqWidth = 160)
-            Box(
-                modifier = Modifier.size(54.dp).clip(CircleShape).background(Color(0xFFDADAE0)),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (avatar != null) {
-                    Image(
-                        bitmap = avatar,
-                        contentDescription = "头像",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Text(
-                        (state.nickname?.takeIf { it.isNotBlank() } ?: "米").take(1),
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Ink,
-                    )
-                }
-            }
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    state.nickname?.takeIf { it.isNotBlank() } ?: "小米账号",
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Ink,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    "ID ${state.userId ?: "-"}",
-                    fontSize = 12.sp,
-                    color = InkSecondary,
-                )
-            }
-        }
-
-        Spacer(Modifier.height(16.dp))
-
-        val used = state.storageUsed
-        val total = state.storageTotal
-        if (used != null && total != null && total > 0L) {
-            Row(
-                modifier = Modifier.fillMaxWidth().clickable(onClick = onRefresh),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("云空间", fontSize = 13.sp, color = InkSecondary)
-                Spacer(Modifier.weight(1f))
-                Text(
-                    "已用 ${formatBytes(used)} / 共 ${formatBytes(total)}",
-                    fontSize = 13.sp,
-                    color = Ink,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            val fraction by animateFloatAsState(
-                targetValue = (used.toFloat() / total.toFloat()).coerceIn(0f, 1f),
-                animationSpec = tween(500),
-                label = "quota",
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(7.dp)
-                    .clip(RoundedCornerShape(percent = 50))
-                    .background(Color(0xFFE2E2E8))
-            ) {
-                if (fraction > 0f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(fraction)
-                            .height(7.dp)
-                            .clip(RoundedCornerShape(percent = 50))
-                            .background(Ink)
-                    )
-                }
-            }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth().clickable(onClick = onRefresh),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("云空间", fontSize = 13.sp, color = InkSecondary)
-                Spacer(Modifier.weight(1f))
-                Text(
-                    if (state.profileLoading) "正在获取…" else "暂时无法获取，点击重试",
-                    fontSize = 13.sp,
-                    color = InkSecondary,
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(7.dp)
-                    .clip(RoundedCornerShape(percent = 50))
-                    .background(Color(0xFFE2E2E8))
-            )
-        }
-
-        Spacer(Modifier.height(16.dp))
-
+        AccountIdentityRow(state)
+        Spacer(Modifier.height(18.dp))
+        AccountCloudBlock(
+            state = state,
+            modifier = Modifier.sharedAccountElement("account_cloud"),
+            onClick = onStorage,
+        )
+        Spacer(Modifier.height(18.dp))
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp)
-                .clip(RoundedCornerShape(percent = 50))
+                .height(46.dp)
+                .clip(squircle(nestedRadius(cardRadius, 18.dp)))
                 .background(Ink)
                 .clickable(onClick = onManage),
             contentAlignment = Alignment.Center,
         ) {
-            Text("管理账号", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text("管理账号", color = if (com.micloud.gallery.ui.theme.AppTheme.dark) Color(0xFF111114) else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         }
     }
 }
@@ -261,62 +201,118 @@ private fun ProfileCard(state: GalleryUiState, onManage: () -> Unit, onRefresh: 
 fun AccountScreen(state: GalleryUiState, vm: GalleryViewModel) {
     BackHandler { vm.navigate(Screen.Settings) }
     var confirm by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { vm.refreshProfile() }
+    val extra = state.accountInfo
+    val used = state.storageUsed
+    val total = state.storageTotal
+    val hasQuota = used != null && total != null && total > 0L
+    val extras = listOfNotNull(
+        extra?.email?.takeIf { it.isNotBlank() }?.let { "邮箱" to it },
+        extra?.phone?.takeIf { it.isNotBlank() }?.let { "手机" to it },
+        extra?.region?.takeIf { it.isNotBlank() }?.let { "地区" to it },
+        extra?.birthday?.takeIf { it.isNotBlank() }?.let { "生日" to it },
+        extra?.gender?.takeIf { it.isNotBlank() }?.let {
+            val g = when (it) {
+                "0", "female", "f", "女" -> "女"
+                "1", "male", "m", "男" -> "男"
+                else -> it
+            }
+            "性别" to g
+        },
+        extra?.registerTime?.takeIf { it.isNotBlank() }?.let { "注册时间" to it },
+        extra?.introduce?.takeIf { it.isNotBlank() }?.let { "个性签名" to it },
+    )
 
     SettingsScaffold(title = "管理账号", onBack = { vm.navigate(Screen.Settings) }) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
+                    .sharedAccountBounds("account_card")
+                    .clip(squircle(26.dp))
                     .background(SurfaceGray)
-                    .padding(18.dp),
+                    .padding(20.dp),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier.size(52.dp).clip(CircleShape).background(Ink),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("米", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("小米账号", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Ink)
-                        Spacer(Modifier.height(2.dp))
-                        Text(maskUserId(state.userId), fontSize = 13.sp, color = InkSecondary)
+                AccountIdentityRow(state)
+                Spacer(Modifier.height(18.dp))
+                AccountCloudBlock(
+                    state = state,
+                    modifier = Modifier.sharedAccountElement("account_cloud"),
+                )
+
+                if (hasQuota && state.storageDetails.isNotEmpty()) {
+                    AccountReveal(delayMillis = 70) {
+                        Column {
+                            Spacer(Modifier.height(18.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("空间分布", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = InkSecondary)
+                                Spacer(Modifier.weight(1f))
+                                Text("共 ${formatBytes(used!!)}", fontSize = 11.sp, color = InkTertiary)
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            StorageBreakdownRows(details = state.storageDetails, used = used)
+                        }
                     }
                 }
-                Spacer(Modifier.height(16.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("登录状态", fontSize = 13.sp, color = InkSecondary)
-                    Spacer(Modifier.weight(1f))
-                    Text("已登录 · 自动续期", fontSize = 13.sp, color = Ink, fontWeight = FontWeight.Medium)
+
+                AccountReveal(delayMillis = 150) {
+                    Column {
+                        Spacer(Modifier.height(18.dp))
+                        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Ink.copy(alpha = 0.06f)))
+                        Spacer(Modifier.height(14.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF34A853)),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("已登录 · 自动续期", fontSize = 12.5.sp, color = InkSecondary)
+                        }
+                        if (extras.isNotEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                            extras.forEach { (label, value) -> AccountInfoRow(label, value) }
+                        }
+                    }
                 }
             }
 
-            SettingsGroup {
-                SettingsRow(
-                    title = "退出登录 / 切换账号",
-                    tint = Color(0xFFE5484D),
-                    onClick = { confirm = true },
+            AccountReveal(delayMillis = 240) {
+                AccountStatsCard(state)
+            }
+
+            AccountReveal(delayMillis = 310) {
+                SettingsGroup {
+                    SettingsRow(
+                        title = "退出登录 / 切换账号",
+                        tint = Color(0xFFE5484D),
+                        onClick = { confirm = true },
+                    )
+                }
+            }
+
+            AccountReveal(delayMillis = 360) {
+                Text(
+                    "登录凭据仅保存在本机应用私有目录中。",
+                    fontSize = 12.sp,
+                    color = InkTertiary,
+                    modifier = Modifier.fillMaxWidth().padding(start = 4.dp),
                 )
             }
-
-            Text(
-                "登录凭据仅保存在本机应用私有目录中。",
-                fontSize = 12.sp,
-                color = InkTertiary,
-                modifier = Modifier.padding(start = 4.dp),
-            )
         }
     }
 
     if (confirm) {
         AlertDialog(
             onDismissRequest = { confirm = false },
-            containerColor = Color.White,
+            containerColor = DialogBg,
             title = { Text("退出登录？", color = Ink, fontWeight = FontWeight.SemiBold) },
             text = {
                 Text(
@@ -335,10 +331,64 @@ fun AccountScreen(state: GalleryUiState, vm: GalleryViewModel) {
             },
             dismissButton = {
                 TextButton(onClick = { confirm = false }) {
-                    Text("取消", color = Color(0xFF6B6B70))
+                    Text("取消", color = InkSecondary)
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun AccountStatsCard(state: GalleryUiState) {
+    val albumCount = if (state.albumsLoaded) state.albums.size.toString() else "—"
+    val usage = state.storageUsed?.takeIf { it > 0L }?.let { u ->
+        state.storageTotal?.takeIf { it > 0L }?.let { t ->
+            "${((u.toFloat() / t.toFloat()) * 100).toInt().coerceIn(0, 100)}%"
+        }
+    } ?: "—"
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(squircle(26.dp))
+            .background(SurfaceGray)
+            .padding(18.dp),
+    ) {
+        Text("账号概览", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = InkSecondary)
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            AccountStatTile("相册", albumCount, Modifier.weight(1f))
+            AccountStatTile("空间使用率", usage, Modifier.weight(1f))
+            AccountStatTile("本地收藏", state.favoriteIds.size.toString(), Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun AccountStatTile(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(DialogBg)
+            .border(1.dp, Ink.copy(alpha = 0.05f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+    ) {
+        Text(value, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Ink, maxLines = 1)
+        Spacer(Modifier.height(3.dp))
+        Text(label, fontSize = 11.sp, color = InkSecondary, maxLines = 1)
+    }
+}
+
+@Composable
+private fun AccountInfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, fontSize = 13.sp, color = InkSecondary, modifier = Modifier.width(72.dp))
+        Text(value, fontSize = 13.sp, color = Ink, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
     }
 }
 
@@ -352,7 +402,131 @@ fun AppSettingsScreen(state: GalleryUiState, vm: GalleryViewModel) {
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(16.dp),
         ) {
+            Text("外观", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = InkSecondary, modifier = Modifier.padding(start = 4.dp))
             SettingsGroup {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+                    val modes = listOf("system" to "跟随系统", "light" to "浅色模式", "dark" to "深色模式")
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+                        modes.forEach { (value, label) ->
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(40.dp)
+                                    .clip(squircle(14.dp))
+                                    .background(if (state.themeMode == value) Ink else Color.Transparent)
+                                    .border(1.dp, if (state.themeMode == value) Ink else DividerColor, squircle(14.dp))
+                                    .clickable { vm.setThemeMode(value) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    label,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (state.themeMode == value) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (state.themeMode == value) (if (com.micloud.gallery.ui.theme.AppTheme.dark) Color(0xFF111114) else Color.White) else Ink,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            val view = LocalView.current
+            Text("触觉与更新", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = InkSecondary, modifier = Modifier.padding(start = 4.dp))
+            SettingsGroup {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("触觉反馈", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Ink)
+                    val haptics = listOf("off" to "关闭", "light" to "轻柔", "medium" to "适中")
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        haptics.forEach { (value, label) ->
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .clip(squircle(13.dp))
+                                    .background(if (state.hapticLevel == value) Ink else Color.Transparent)
+                                    .border(1.dp, if (state.hapticLevel == value) Ink else DividerColor, squircle(13.dp))
+                                    .clickable {
+                                        Haptics.perform(view, strong = value == "medium")
+                                        vm.setHapticLevel(value)
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    label,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (state.hapticLevel == value) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (state.hapticLevel == value) (if (com.micloud.gallery.ui.theme.AppTheme.dark) Color(0xFF111114) else Color.White) else Ink,
+                                )
+                            }
+                        }
+                    }
+                }
+                SettingsDivider()
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("更新通道", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Ink)
+                    val channels = listOf("stable" to "正式版", "beta" to "测试版")
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        channels.forEach { (value, label) ->
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .clip(squircle(13.dp))
+                                    .background(if (state.updateChannel == value) Ink else Color.Transparent)
+                                    .border(1.dp, if (state.updateChannel == value) Ink else DividerColor, squircle(13.dp))
+                                    .clickable { vm.setUpdateChannel(value) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    label,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (state.updateChannel == value) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (state.updateChannel == value) (if (com.micloud.gallery.ui.theme.AppTheme.dark) Color(0xFF111114) else Color.White) else Ink,
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        "测试版可能包含未稳定的改动；检查更新时只匹配所选通道。",
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        color = InkSecondary,
+                    )
+                }
+                SettingsDivider()
+                SettingsRow(
+                    title = "更新后显示更新内容",
+                    subtitle = "安装新版本后弹出本次改动摘要",
+                    trailing = {
+                        Switch(
+                            checked = state.showChangelog,
+                            onCheckedChange = { vm.setShowChangelog(it) },
+                            colors = SwitchDefaults.colors(checkedTrackColor = Ink, checkedThumbColor = Color.White),
+                        )
+                    },
+                )
+            }
+
+            Text("缓存与数据", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = InkSecondary, modifier = Modifier.padding(start = 4.dp))
+            SettingsGroup {
+                SettingsRow(
+                    title = "缓存缩略图",
+                    subtitle = "已保存的缩略图只保留一份，下次直接读取不重复下载",
+                    trailing = {
+                        Switch(
+                            checked = state.cacheThumbnails,
+                            onCheckedChange = { vm.setCacheThumbnails(it) },
+                            colors = SwitchDefaults.colors(checkedTrackColor = Ink, checkedThumbColor = Color.White),
+                        )
+                    },
+                )
+                SettingsDivider()
+                SettingsRow(
+                    title = "存储空间",
+                    subtitle = "查看云空间与各类缓存占用",
+                    onClick = { vm.navigate(Screen.Storage) },
+                )
+                SettingsDivider()
                 SettingsRow(
                     title = "刷新相册数据",
                     subtitle = "重新加载照片与相册（受接口限速影响，较慢）",
@@ -410,7 +584,23 @@ fun AboutScreen(state: GalleryUiState, vm: GalleryViewModel) {
                 modifier = Modifier.size(72.dp).clip(RoundedCornerShape(18.dp)),
             )
             Spacer(Modifier.height(10.dp))
-            Text("米云相册", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink)
+            var devTapCount by remember { mutableIntStateOf(0) }
+            var devLastTap by remember { mutableLongStateOf(0L) }
+            Text(
+                "米云相册",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = Ink,
+                modifier = Modifier.clickable {
+                    val now = System.currentTimeMillis()
+                    devTapCount = if (now - devLastTap > 1500L) 1 else devTapCount + 1
+                    devLastTap = now
+                    if (devTapCount >= 7) {
+                        devTapCount = 0
+                        vm.unlockDeveloper()
+                    }
+                },
+            )
             Spacer(Modifier.height(2.dp))
             Text("版本 $versionName · 非官方小米云相册客户端", fontSize = 12.5.sp, color = InkSecondary)
             Spacer(Modifier.height(20.dp))
@@ -419,7 +609,7 @@ fun AboutScreen(state: GalleryUiState, vm: GalleryViewModel) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(squircle(24.dp))
                     .background(SurfaceGray),
             ) {
                 Row(
@@ -432,12 +622,13 @@ fun AboutScreen(state: GalleryUiState, vm: GalleryViewModel) {
                     Column(Modifier.weight(1f)) {
                         Text("检查更新", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Ink)
                         Spacer(Modifier.height(2.dp))
+                        val channelLabel = if (state.updateChannel == "beta") "测试版" else "正式版"
                         val statusText = when {
                             update.checking -> "正在测速 GitHub 与官网更新源…"
                             update.downloading -> "正在下载 ${update.info?.versionName.orEmpty()}… ${(((update.progress ?: 0f).coerceIn(0f, 1f)) * 100).toInt()}%"
                             update.error != null -> update.error!!
                             update.status != null -> update.status!!
-                            else -> "自动测速，优先从更快的 GitHub 或官网源获取"
+                            else -> "当前通道：$channelLabel · 自动选择 GitHub 或官网更快源"
                         }
                         Text(
                             statusText,
@@ -478,16 +669,22 @@ fun AboutScreen(state: GalleryUiState, vm: GalleryViewModel) {
                 }
                 OssDivider()
                 AboutLinkRow(
-                    title = "GitHub 开源仓库",
-                    subtitle = "CN0721/MiCloudGallery · GPL-3.0",
-                    iconRes = R.drawable.ic_si_github,
-                ) { runCatching { uriHandler.openUri(Updater.GITHUB_REPO) } }
+                    title = "问题反馈",
+                    subtitle = "反馈问题或建议，可前往 GitHub 提交",
+                    iconRes = R.drawable.ic_lucide_pencil,
+                ) { vm.navigate(Screen.Feedback) }
                 OssDivider()
                 AboutLinkRow(
                     title = "官方网站 / 下载页",
                     subtitle = "micloud.727286.xyz",
                     iconRes = R.drawable.ic_lucide_globe,
                 ) { runCatching { uriHandler.openUri(Updater.SITE_HOME) } }
+                OssDivider()
+                AboutLinkRow(
+                    title = "GitHub 开源仓库",
+                    subtitle = "CN0721/MiCloudGallery · GPL-3.0",
+                    iconRes = R.drawable.ic_si_github,
+                ) { runCatching { uriHandler.openUri(Updater.GITHUB_REPO) } }
             }
 
             Spacer(Modifier.height(22.dp))
@@ -495,7 +692,7 @@ fun AboutScreen(state: GalleryUiState, vm: GalleryViewModel) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(squircle(24.dp))
                     .background(SurfaceGray)
                     .padding(18.dp),
                 verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
@@ -511,7 +708,7 @@ fun AboutScreen(state: GalleryUiState, vm: GalleryViewModel) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(squircle(24.dp))
                     .background(SurfaceGray)
                     .padding(18.dp),
             ) {
@@ -519,35 +716,33 @@ fun AboutScreen(state: GalleryUiState, vm: GalleryViewModel) {
                     DISCLAIMER_TEXT,
                     fontSize = 13.sp,
                     lineHeight = 21.sp,
-                    color = Color(0xFF3A3A3E),
+                    color = InkSecondary,
                 )
             }
 
             Spacer(Modifier.height(22.dp))
-            AboutSectionTitle("开源致谢")
+            AboutSectionTitle("开源与致谢")
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(SurfaceGray)
-                    .padding(vertical = 4.dp),
+                    .clip(squircle(24.dp))
+                    .background(SurfaceGray),
             ) {
-                OssRow("xiaomi-drive-go", "Guyuepp/xiaomi-drive-go · MIT · 接口协议参考", "https://github.com/Guyuepp/xiaomi-drive-go")
-                OssDivider()
-                OssRow("XiaomiAlbumSyncer", "Coooolfan/XiaomiAlbumSyncer · GPL-3.0 · 云相册接口参考", "https://github.com/Coooolfan/XiaomiAlbumSyncer")
-                OssDivider()
-                OssRow("Jetpack Compose", "androidx/androidx · Apache-2.0", "https://github.com/androidx/androidx")
-                OssDivider()
-                OssRow("Kotlin", "JetBrains/kotlin · Apache-2.0", "https://github.com/JetBrains/kotlin")
-                OssDivider()
-                OssRow("kotlinx.coroutines", "Kotlin/kotlinx.coroutines · Apache-2.0", "https://github.com/Kotlin/kotlinx.coroutines")
-                OssDivider()
-                OssRow("ZXing", "zxing/zxing · Apache-2.0", "https://github.com/zxing/zxing")
-                OssDivider()
-                OssRow("Lucide", "lucide-icons/lucide · ISC", "https://github.com/lucide-icons/lucide")
-                OssDivider()
-                OssRow("Simple Icons", "simple-icons/simple-icons · CC0-1.0", "https://github.com/simple-icons/simple-icons")
+                if (state.devUnlocked) {
+                    AboutLinkRow(
+                        title = "开发者选项",
+                        subtitle = "高级调试与演示设置",
+                        iconRes = R.drawable.ic_lucide_settings,
+                    ) { vm.navigate(Screen.Developer) }
+                    OssDivider()
+                }
+                AboutLinkRow(
+                    title = "开源致谢",
+                    subtitle = "查看本项目与第三方开源项目清单、许可证",
+                    iconRes = R.drawable.ic_lucide_info,
+                ) { vm.navigate(Screen.OssLicenses) }
             }
+
         }
     }
 
@@ -570,7 +765,7 @@ fun AboutScreen(state: GalleryUiState, vm: GalleryViewModel) {
                         info.notes.ifBlank { "修复已知问题并优化体验。" },
                         fontSize = 13.sp,
                         lineHeight = 20.sp,
-                        color = Color(0xFF3A3A3E),
+                        color = InkSecondary,
                     )
                     if (update.downloading) {
                         Spacer(Modifier.height(12.dp))
@@ -634,10 +829,14 @@ private fun AboutLinkRow(
     iconRes: Int,
     onClick: () -> Unit,
 ) {
+    val view = LocalView.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable {
+                Haptics.perform(view, strong = false)
+                onClick()
+            }
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -686,12 +885,12 @@ private fun OssDivider() {
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .height(1.dp)
-            .background(Color(0xFFECECF0))
+            .background(DividerColor)
     )
 }
 
 @Composable
-private fun SettingsScaffold(
+fun SettingsScaffold(
     title: String,
     onBack: (() -> Unit)?,
     content: @Composable ColumnScope.() -> Unit,
@@ -707,11 +906,11 @@ private fun SettingsScaffold(
             redraw.value++
         }
     }
-    Box(Modifier.fillMaxSize().background(Color.White)) {
+    Box(Modifier.fillMaxSize().background(PageBg)) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .backdropSource(backdrop)
+                .backdropSource(backdrop, redraw)
         ) {
             Column(
                 modifier = Modifier
@@ -728,8 +927,8 @@ private fun SettingsScaffold(
         // 吸顶标题毛玻璃渐隐
         TopGlassFade(
             backdrop = backdrop,
-            modifier = Modifier.fillMaxWidth().height(topInset + 74.dp),
-            blurRadius = 24.dp,
+            modifier = Modifier.fillMaxWidth().height(130.dp + topInset).offset(y = -topInset),
+            blurRadius = 14.dp,
             redraw = redraw,
         )
         Row(
@@ -739,12 +938,12 @@ private fun SettingsScaffold(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (onBack != null) {
-                GlassCircleButton(onClick = onBack, backdrop = backdrop, redraw = redraw) {
+                HeaderIconButton(onClick = onBack) {
                     Icon(
                         painter = painterResource(R.drawable.ic_lucide_arrow_left),
                         contentDescription = "返回",
-                        tint = Color(0xFF1A1A1E),
-                        modifier = Modifier.size(20.dp),
+                        tint = Ink,
+                        modifier = Modifier.size(22.dp),
                     )
                 }
                 Spacer(Modifier.width(14.dp))
@@ -759,7 +958,7 @@ private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(squircle(24.dp))
             .background(SurfaceGray)
             .padding(vertical = 4.dp),
         content = content,
@@ -774,10 +973,14 @@ private fun SettingsRow(
     trailing: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ) {
+    val view = LocalView.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.clickable {
+                Haptics.perform(view, strong = false)
+                onClick()
+            } else Modifier)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -794,7 +997,7 @@ private fun SettingsRow(
             Icon(
                 painter = painterResource(R.drawable.ic_lucide_chevron_right),
                 contentDescription = null,
-                tint = Color(0xFFC4C4CA),
+                tint = InkTertiary,
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -808,7 +1011,7 @@ private fun SettingsDivider() {
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .height(1.dp)
-            .background(Color(0xFFECECF0))
+            .background(DividerColor)
     )
 }
 
@@ -826,7 +1029,7 @@ private fun AboutLine(label: String, text: String) {
         Text(
             text,
             fontSize = 13.sp,
-            color = Color(0xFF4C4C52),
+            color = InkSecondary,
             lineHeight = 19.sp,
             modifier = Modifier.weight(1f),
         )

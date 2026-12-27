@@ -30,6 +30,31 @@ async function serveApk(request, env, url, name) {
     new URL(`/download/parts/${name}.manifest.json`, url).toString(),
   );
   if (!manifestRes.ok) {
+    const match = name.match(/^MiCloudGallery-(.+)\.apk$/);
+    if (match) {
+      const target = `https://github.com/CN0721/MiCloudGallery/releases/download/v${match[1]}/${name}`;
+      try {
+        const upstream = await fetch(target, {
+          method: request.method === "HEAD" ? "HEAD" : "GET",
+          redirect: "follow",
+          headers: { "User-Agent": "MiCloudGallery-Site" },
+        });
+        if (!upstream.ok) throw new Error(`upstream ${upstream.status}`);
+        const headers = new Headers({
+          "content-type": "application/vnd.android.package-archive",
+          "cache-control": "no-store",
+          "access-control-allow-origin": "*",
+        });
+        const len = upstream.headers.get("content-length");
+        if (len) headers.set("content-length", len);
+        return new Response(request.method === "HEAD" ? null : upstream.body, { status: 200, headers });
+      } catch (e) {
+        return new Response("安装包暂时不可用\n", {
+          status: 502,
+          headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+        });
+      }
+    }
     return new Response("安装包不存在\n", {
       status: 404,
       headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },

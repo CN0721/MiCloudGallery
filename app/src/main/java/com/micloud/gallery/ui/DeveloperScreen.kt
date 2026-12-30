@@ -2,6 +2,7 @@ package com.micloud.gallery.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,26 +11,42 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.micloud.gallery.data.AppLogger
 import com.micloud.gallery.vm.GalleryUiState
 import com.micloud.gallery.vm.GalleryViewModel
 import com.micloud.gallery.vm.Screen
+import kotlinx.coroutines.delay
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 
 @Composable
 fun DeveloperScreen(state: GalleryUiState, vm: GalleryViewModel) {
-    BackHandler { vm.navigate(Screen.About) }
-    SettingsScaffold(title = "开发者选项", onBack = { vm.navigate(Screen.About) }) {
+    BackHandler { vm.navigate(Screen.Settings) }
+    SettingsScaffold(title = "开发者选项", onBack = { vm.navigate(Screen.Settings) }) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         ) {
@@ -91,6 +108,34 @@ fun DeveloperScreen(state: GalleryUiState, vm: GalleryViewModel) {
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         color = InkSecondary,
+                    )
+                }
+            }
+            Spacer(Modifier.height(22.dp))
+            DeveloperSectionTitle("调试")
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(squircle(24.dp))
+                    .background(SurfaceGray),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { vm.navigate(Screen.DeveloperLogs) }
+                        .padding(horizontal = 16.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("运行日志", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Ink)
+                        Spacer(Modifier.height(2.dp))
+                        Text("终端样式查看网络请求与接口错误日志", fontSize = 11.5.sp, color = InkSecondary)
+                    }
+                    Text(
+                        "查看",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF3F6DF2),
                     )
                 }
             }

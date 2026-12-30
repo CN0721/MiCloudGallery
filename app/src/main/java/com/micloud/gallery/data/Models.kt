@@ -56,6 +56,7 @@ data class Photo(
         get() = isLivePhoto || (!isVideo && displayName.startsWith("MVIMG_", ignoreCase = true))
 }
 
+
 data class TrashItem(
     val photo: Photo,
     val tag: String,

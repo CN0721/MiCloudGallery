@@ -110,6 +110,8 @@ fun HomeScreen(
     var selectionMode by remember { mutableStateOf(false) }
     var selectedPhotos by remember { mutableStateOf(setOf<String>()) }
     var selectedAlbums by remember { mutableStateOf(setOf<String>()) }
+    var albumAtTop by remember { mutableStateOf(true) }
+    var albumListIdle by remember { mutableStateOf(true) }
     var showDeletePhotos by remember { mutableStateOf(false) }
     var showDeleteAlbums by remember { mutableStateOf(false) }
     var pickerMode by remember { mutableStateOf<String?>(null) }
@@ -132,7 +134,6 @@ fun HomeScreen(
 
     var tabNavToken by remember { mutableIntStateOf(0) }
     val currentTab by rememberUpdatedState(state.tab)
-    val pageFraction = remember(tabPager) { derivedStateOf { pagerFraction(tabPager) } }
     val scope = rememberCoroutineScope()
 
     // 点击底栏：显式发起程序化滚动；页面滑动停稳只同步状态，绝不反向触发动画
@@ -281,39 +282,51 @@ fun HomeScreen(
                         )
                     }
                 } else {
-                    AlbumsList(
-                        state = state,
-                        vm = vm,
-                        listState = listState,
+                    PrivateAlbumPull(
+                        enabled = !selectionMode && state.albumsLoaded && state.albums.isNotEmpty(),
+                        atTop = albumAtTop,
+                        listIdle = albumListIdle,
                         topInset = topInset,
-                        bottomPadding = bottomPad,
-                        selectionMode = selectionMode,
-                        selectedIds = selectedAlbums,
-                        onAlbumClick = { album ->
-                            if (selectionMode) {
-                                selectedAlbums = if (album.id in selectedAlbums) {
-                                    selectedAlbums - album.id
+                        onOpen = { vm.openPrivateAlbum() },
+                    ) {
+                        AlbumsList(
+                            state = state,
+                            vm = vm,
+                            listState = listState,
+                            topInset = topInset,
+                            bottomPadding = bottomPad,
+                            selectionMode = selectionMode,
+                            selectedIds = selectedAlbums,
+                            onScrollStateChanged = { top, idle ->
+                                albumAtTop = top
+                                albumListIdle = idle
+                            },
+                            onAlbumClick = { album ->
+                                if (selectionMode) {
+                                    selectedAlbums = if (album.id in selectedAlbums) {
+                                        selectedAlbums - album.id
+                                    } else {
+                                        selectedAlbums + album.id
+                                    }
                                 } else {
-                                    selectedAlbums + album.id
+                                    vm.openAlbum(album)
                                 }
-                            } else {
-                                vm.openAlbum(album)
-                            }
-                        },
-                        onAlbumLongClick = { album ->
-                            if (!selectionMode) {
-                                selectionMode = true
-                                selectedPhotos = emptySet()
-                                selectedAlbums = setOf(album.id)
-                            } else {
-                                selectedAlbums = if (album.id in selectedAlbums) {
-                                    selectedAlbums - album.id
+                            },
+                            onAlbumLongClick = { album ->
+                                if (!selectionMode) {
+                                    selectionMode = true
+                                    selectedPhotos = emptySet()
+                                    selectedAlbums = setOf(album.id)
                                 } else {
-                                    selectedAlbums + album.id
+                                    selectedAlbums = if (album.id in selectedAlbums) {
+                                        selectedAlbums - album.id
+                                    } else {
+                                        selectedAlbums + album.id
+                                    }
                                 }
-                            }
-                        },
-                    )
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -340,7 +353,6 @@ fun HomeScreen(
                 onSelect = { selectTabFromNav(it) },
                 redraw = redraw,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = navBottom + 12.dp),
-                pageFraction = pageFraction,
             )
         } else {
             val allIds = if (state.tab == 0) orderedPhotos.map { it.id }.toSet() else state.albums.map { it.id }.toSet()
@@ -686,6 +698,7 @@ private fun AlbumsList(
     bottomPadding: Dp,
     selectionMode: Boolean,
     selectedIds: Set<String>,
+    onScrollStateChanged: (Boolean, Boolean) -> Unit,
     onAlbumClick: (Album) -> Unit,
     onAlbumLongClick: (Album) -> Unit,
 ) {
@@ -710,6 +723,11 @@ private fun AlbumsList(
             when (layout) {
                 "compact" -> {
                     val gridState = rememberLazyGridState()
+                    val atTop by remember(gridState) {
+                        derivedStateOf { gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0 }
+                    }
+                    val idle by remember(gridState) { derivedStateOf { !gridState.isScrollInProgress } }
+                    LaunchedEffect(atTop, idle) { onScrollStateChanged(atTop, idle) }
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(3),
                         state = gridState,
@@ -733,28 +751,40 @@ private fun AlbumsList(
                         }
                     }
                 }
-                "banner" -> LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = bottomPadding),
-                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
-                ) {
-                    item { Spacer(Modifier.height(topInset + 112.dp)) }
-                    item {
-                        Text("${state.albums.size} 个相册", fontSize = 13.sp, color = InkSecondary, modifier = Modifier.padding(start = 2.dp))
+                "banner" -> {
+                    val atTop by remember(listState) {
+                        derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 }
                     }
-                    items(state.albums, key = { it.id }) { album ->
-                        AlbumBannerCard(
-                            album = album,
-                            selected = album.id in selectedIds,
-                            selectionMode = selectionMode,
-                            onClick = { onAlbumClick(album) },
-                            onLongClick = { onAlbumLongClick(album) },
-                        )
+                    val idle by remember(listState) { derivedStateOf { !listState.isScrollInProgress } }
+                    LaunchedEffect(atTop, idle) { onScrollStateChanged(atTop, idle) }
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = bottomPadding),
+                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+                    ) {
+                        item { Spacer(Modifier.height(topInset + 112.dp)) }
+                        item {
+                            Text("${state.albums.size} 个相册", fontSize = 13.sp, color = InkSecondary, modifier = Modifier.padding(start = 2.dp))
+                        }
+                        items(state.albums, key = { it.id }) { album ->
+                            AlbumBannerCard(
+                                album = album,
+                                selected = album.id in selectedIds,
+                                selectionMode = selectionMode,
+                                onClick = { onAlbumClick(album) },
+                                onLongClick = { onAlbumLongClick(album) },
+                            )
+                        }
                     }
                 }
                 "grid" -> {
                     val gridState = rememberLazyGridState()
+                    val atTop by remember(gridState) {
+                        derivedStateOf { gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0 }
+                    }
+                    val idle by remember(gridState) { derivedStateOf { !gridState.isScrollInProgress } }
+                    LaunchedEffect(atTop, idle) { onScrollStateChanged(atTop, idle) }
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(2),
                         state = gridState,
@@ -783,28 +813,35 @@ private fun AlbumsList(
                         }
                     }
                 }
-                else -> LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = bottomPadding),
-                ) {
-                    item { Spacer(Modifier.height(topInset + 112.dp)) }
-                    item {
-                        Text(
-                            "${state.albums.size} 个相册",
-                            fontSize = 13.sp,
-                            color = InkSecondary,
-                            modifier = Modifier.padding(start = 18.dp, end = 18.dp, bottom = 8.dp),
-                        )
+                else -> {
+                    val atTop by remember(listState) {
+                        derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 }
                     }
-                    items(state.albums, key = { it.id }) { album ->
-                        AlbumRow(
-                            album = album,
-                            selected = album.id in selectedIds,
-                            selectionMode = selectionMode,
-                            onClick = { onAlbumClick(album) },
-                            onLongClick = { onAlbumLongClick(album) },
-                        )
+                    val idle by remember(listState) { derivedStateOf { !listState.isScrollInProgress } }
+                    LaunchedEffect(atTop, idle) { onScrollStateChanged(atTop, idle) }
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = bottomPadding),
+                    ) {
+                        item { Spacer(Modifier.height(topInset + 112.dp)) }
+                        item {
+                            Text(
+                                "${state.albums.size} 个相册",
+                                fontSize = 13.sp,
+                                color = InkSecondary,
+                                modifier = Modifier.padding(start = 18.dp, end = 18.dp, bottom = 8.dp),
+                            )
+                        }
+                        items(state.albums, key = { it.id }) { album ->
+                            AlbumRow(
+                                album = album,
+                                selected = album.id in selectedIds,
+                                selectionMode = selectionMode,
+                                onClick = { onAlbumClick(album) },
+                                onLongClick = { onAlbumLongClick(album) },
+                            )
+                        }
                     }
                 }
             }
@@ -1086,12 +1123,3 @@ private fun AlbumRow(
     }
 }
 
-private fun pagerFraction(state: PagerState): Float {
-    val info = state.layoutInfo
-    val size = info.pageSize
-    if (size <= 0) return state.currentPage.toFloat().coerceIn(0f, 1f)
-    val pages = info.visiblePagesInfo
-    val anchor = pages.firstOrNull { it.offset <= 0 } ?: pages.firstOrNull()
-        ?: return state.currentPage.toFloat().coerceIn(0f, 1f)
-    return (anchor.index - anchor.offset.toFloat() / size).coerceIn(0f, 1f)
-}

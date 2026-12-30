@@ -3,6 +3,7 @@ package com.micloud.gallery.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -242,18 +244,29 @@ fun FeedbackScreen(state: GalleryUiState, vm: GalleryViewModel) {
                 Spacer(Modifier.height(2.dp))
                 Text("系统版本：Android ${Build.VERSION.RELEASE}", fontSize = 12.sp, color = InkSecondary)
             }
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(18.dp))
+            Text(
+                "没有 GitHub 账号？点击「分享反馈」后可通过微信、QQ、邮件等任意方式发送给开发者；也可以复制反馈内容自行保存。",
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+                color = InkTertiary,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+            Spacer(Modifier.height(14.dp))
 
             PillButton(
-                text = "前往 GitHub 提交",
+                text = "分享反馈内容",
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 val text = validatedText() ?: return@PillButton
                 val descLine = description.trim().lineSequence().firstOrNull().orEmpty().take(50)
                 val title = "[${kind.label}] $descLine"
-                val url = "https://github.com/CN0721/MiCloudGallery/issues/new" +
-                    "?title=${urlEncode(title)}&body=${urlEncode(text)}"
-                runCatching { uriHandler.openUri(url) }
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, title)
+                    putExtra(Intent.EXTRA_TEXT, text)
+                }
+                runCatching { context.startActivity(Intent.createChooser(send, "分享反馈到…")) }
             }
             Spacer(Modifier.height(10.dp))
             Box(
@@ -285,6 +298,20 @@ fun FeedbackScreen(state: GalleryUiState, vm: GalleryViewModel) {
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
+            Spacer(Modifier.height(8.dp))
+            TextButton(
+                onClick = {
+                    val text = validatedText() ?: return@TextButton
+                    val descLine = description.trim().lineSequence().firstOrNull().orEmpty().take(50)
+                    val title = "[${kind.label}] $descLine"
+                    val url = "https://github.com/CN0721/MiCloudGallery/issues/new" +
+                        "?title=${urlEncode(title)}&body=${urlEncode(text)}"
+                    runCatching { uriHandler.openUri(url) }
+                },
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            ) {
+                Text("使用 GitHub 账号提交（可选）", fontSize = 12.5.sp, color = InkSecondary)
             }
         }
     }

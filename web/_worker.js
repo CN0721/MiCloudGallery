@@ -4,7 +4,7 @@
  */
 
 const APK_PATH = /^\/download\/([A-Za-z0-9._-]+\.apk)$/;
-const UPDATE_PATH = /^\/update\/(latest|changelog)\.json$/;
+const UPDATE_PATH = /^\/update\/(latest|beta|changelog)\.json$/;
 
 export default {
   async fetch(request, env) {

@@ -735,7 +735,6 @@ fun FloatingNav(
     onSelect: (Int) -> Unit,
     redraw: State<Int>,
     modifier: Modifier = Modifier,
-    pageFraction: State<Float>? = null,
 ) {
     val density = LocalDensity.current
     val view = LocalView.current
@@ -743,22 +742,41 @@ fun FloatingNav(
     val itemHeight = 46.dp
     val pad = 5.dp
     val itemWidthPx = with(density) { itemWidth.toPx() }
-
-    var sliderX by remember { mutableFloatStateOf(selected * itemWidthPx) }
-    var dragging by remember { mutableStateOf(false) }
-    var settleTick by remember { mutableIntStateOf(0) }
-    var dragSpeed by remember { mutableFloatStateOf(0f) }
-    var lastDragNs by remember { mutableLongStateOf(0L) }
+    val scope = rememberCoroutineScope()
     val currentSelected by rememberUpdatedState(selected)
     val currentOnSelect by rememberUpdatedState(onSelect)
-    val pagerSelected = remember(pageFraction) {
-        pageFraction?.let { s -> derivedStateOf { s.value.roundToInt().coerceIn(0, 1) } }
+    val sliderAnim = remember { Animatable(selected.toFloat()) }
+    var sliderTarget by remember { mutableFloatStateOf(selected.toFloat()) }
+    var dragging by remember { mutableStateOf(false) }
+    var draggingFraction by remember { mutableStateOf<Float?>(null) }
+    var sliderX by remember { mutableFloatStateOf(selected * itemWidthPx) }
+    var dragSpeed by remember { mutableFloatStateOf(0f) }
+    var lastDragNs by remember { mutableLongStateOf(0L) }
+    val snapSpec = remember {
+        spring(
+            dampingRatio = 0.72f,
+            stiffness = 430f,
+            visibilityThreshold = 0.001f,
+        )
     }
-    val liveSelected = if (dragging || pagerSelected == null) selected else pagerSelected.value
-    var navDragFraction by remember { mutableStateOf<Float?>(null) }
+
+    LaunchedEffect(selected) {
+        if (!dragging) sliderTarget = selected.toFloat()
+    }
+    LaunchedEffect(sliderTarget) {
+        if (!dragging && draggingFraction == null) {
+            sliderAnim.animateTo(sliderTarget, snapSpec)
+        }
+    }
+    LaunchedEffect(dragging) {
+        while (dragging) {
+            delay(40)
+            val idleMs = (System.nanoTime() - lastDragNs) / 1_000_000L
+            if (idleMs > 70L) dragSpeed *= 0.65f
+        }
+    }
 
     val speedFactor = (dragSpeed / 1500f).coerceIn(0f, 1f)
-    // 只让选中滑块随拖动速度轻微横向压缩、纵向拉伸，弹簧更稳不抖动
     val sliderDragScaleX by animateFloatAsState(
         targetValue = if (dragging) 0.97f - 0.09f * speedFactor else 1f,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 600f),
@@ -769,22 +787,13 @@ fun FloatingNav(
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 600f),
         label = "navSliderScaleY",
     )
-    LaunchedEffect(dragging) {
-        while (dragging) {
-            delay(40)
-            val idleMs = (System.nanoTime() - lastDragNs) / 1_000_000L
-            if (idleMs > 70L) dragSpeed *= 0.65f
-        }
-    }
-    LaunchedEffect(navDragFraction) {
-        if (navDragFraction != null) {
-            delay(360)
-            if (!dragging) navDragFraction = null
-        }
-    }
+    val liveSelected = if (dragging) {
+        (sliderX / itemWidthPx).coerceIn(0f, 1f).roundToInt().coerceIn(0, 1)
+    } else selected
+
     val pulse = remember { Animatable(1f) }
     val pulseInit = remember { booleanArrayOf(false) }
-    LaunchedEffect(liveSelected) {
+    LaunchedEffect(selected) {
         if (!pulseInit[0]) {
             pulseInit[0] = true
         } else if (!dragging) {
@@ -803,7 +812,7 @@ fun FloatingNav(
     val tapModifier = Modifier.pointerInput(itemWidthPx) {
         detectTapGestures { pos ->
             val idx = if (pos.x >= itemWidthPx + pad.toPx()) 1 else 0
-            if (idx != currentSelected || idx != liveSelected) {
+            if (idx != currentSelected) {
                 Haptics.perform(view, strong = false)
                 currentOnSelect(idx)
             }
@@ -813,26 +822,46 @@ fun FloatingNav(
         detectHorizontalDragGestures(
             onDragStart = {
                 Haptics.perform(view, strong = false)
-                sliderX = (pageFraction?.value ?: liveSelected.toFloat()).coerceIn(0f, 1f) * itemWidthPx
-                navDragFraction = null
+                val start = sliderAnim.value.coerceIn(0f, 1f)
+                sliderX = start * itemWidthPx
+                draggingFraction = start
                 dragging = true
                 dragSpeed = 0f
                 lastDragNs = System.nanoTime()
             },
             onDragEnd = {
-                val idx = (sliderX / itemWidthPx).roundToInt().coerceIn(0, 1)
+                val start = (sliderX / itemWidthPx).coerceIn(0f, 1f)
+                val idx = start.roundToInt().coerceIn(0, 1)
                 dragging = false
                 dragSpeed = 0f
-                if (idx != currentSelected || idx != liveSelected) {
-                    navDragFraction = sliderX / itemWidthPx
-                    currentOnSelect(idx)
+                draggingFraction = start
+                scope.launch {
+                    sliderAnim.snapTo(start)
+                    draggingFraction = null
+                    if (idx != currentSelected) currentOnSelect(idx)
+                    val target = idx.toFloat()
+                    if (sliderTarget == target) {
+                        sliderAnim.animateTo(target, snapSpec)
+                    } else {
+                        sliderTarget = target
+                    }
                 }
-                settleTick++
             },
             onDragCancel = {
+                val start = (sliderX / itemWidthPx).coerceIn(0f, 1f)
                 dragging = false
                 dragSpeed = 0f
-                settleTick++
+                draggingFraction = start
+                scope.launch {
+                    sliderAnim.snapTo(start)
+                    draggingFraction = null
+                    val target = currentSelected.toFloat()
+                    if (sliderTarget == target) {
+                        sliderAnim.animateTo(target, snapSpec)
+                    } else {
+                        sliderTarget = target
+                    }
+                }
             },
             onHorizontalDrag = { change, dragAmount ->
                 change.consume()
@@ -842,6 +871,7 @@ fun FloatingNav(
                 val instant = kotlin.math.abs(dragAmount) / dt
                 dragSpeed = (dragSpeed * 0.35f + instant * 0.65f).coerceIn(0f, 8000f)
                 sliderX = (sliderX + dragAmount).coerceIn(0f, itemWidthPx)
+                draggingFraction = (sliderX / itemWidthPx).coerceIn(0f, 1f)
             },
         )
     }
@@ -853,7 +883,6 @@ fun FloatingNav(
             .then(tapModifier)
             .then(dragModifier),
     ) {
-        // 背景玻璃层独立：滑块移动时不会触发此层重绘或重新录制模糊
         GlassSurface(
             backdrop = backdrop,
             modifier = Modifier.matchParentSize(),
@@ -867,16 +896,15 @@ fun FloatingNav(
             redraw = redraw,
         )
         Box(Modifier.matchParentSize().padding(pad)) {
-            // 选中滑块位于已模糊的玻璃上方，只叠灰色半透明遮罩并用 translationX 移动（不触发布局/重组）
             Box(
                 modifier = Modifier
                     .width(itemWidth)
                     .height(itemHeight)
                     .graphicsLayer {
                         val fraction = if (dragging) {
-                            sliderX / itemWidthPx
+                            (sliderX / itemWidthPx).coerceIn(0f, 1f)
                         } else {
-                            navDragFraction ?: pageFraction?.value ?: liveSelected.toFloat()
+                            draggingFraction ?: sliderAnim.value
                         }
                         translationX = fraction.coerceIn(0f, 1f) * itemWidthPx
                         scaleX = pulse.value * sliderDragScaleX

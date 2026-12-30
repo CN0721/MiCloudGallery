@@ -1,6 +1,10 @@
 package com.micloud.gallery.vm
 
 import com.micloud.gallery.data.AccountStorageDetail
+import com.micloud.gallery.data.CastDevice
+import com.micloud.gallery.data.DlnaCast
+import com.micloud.gallery.data.DlnaMediaServer
+import com.micloud.gallery.data.PdfExporter
 import com.micloud.gallery.data.ChangelogRepository
 import com.micloud.gallery.data.ReleaseNote
 import com.micloud.gallery.ui.Changelog
@@ -55,6 +59,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+private const val PRIVATE_ALBUM_ID = "1000"
+
 sealed interface Screen {
     data object Home : Screen
     data class AlbumDetail(val album: Album) : Screen
@@ -68,6 +74,7 @@ sealed interface Screen {
     data object Feedback : Screen
     data object OssLicenses : Screen
     data object Developer : Screen
+    data object DeveloperLogs : Screen
     data object RecycleBin : Screen
     data object Nas : Screen
 }
@@ -167,6 +174,16 @@ data class TrashUi(
     val busyId: String? = null,
 )
 
+data class CastUi(
+    val dialogOpen: Boolean = false,
+    val discovering: Boolean = false,
+    val devices: List<CastDevice> = emptyList(),
+    val error: String? = null,
+    val busy: Boolean = false,
+    val castingPhotoId: String? = null,
+    val castingDeviceName: String? = null,
+)
+
 enum class VideoPhase { Idle, Preparing, Ready, Failed }
 
 data class VideoUi(
@@ -232,6 +249,9 @@ data class GalleryUiState(
     val upload: UploadUi = UploadUi(),
     val transfer: TransferUi = TransferUi(),
     val changelog: ReleaseNote = Changelog.current,
+    val cast: CastUi = CastUi(),
+    val renameBusyId: String? = null,
+    val pdfBusyId: String? = null,
     val sharePickerOpen: Boolean = false,
     val pendingShareUris: List<Uri> = emptyList(),
     val message: String? = null,
@@ -276,6 +296,9 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     private var albumJob: Job? = null
     private var trashJob: Job? = null
     private var changelogJob: Job? = null
+    private var castJob: Job? = null
+    private var pdfJob: Job? = null
+    private var castServer: DlnaMediaServer? = null
     private var liveJob: Job? = null
     private var liveToken = 0
     private var downloadJob: Job? = null
@@ -419,6 +442,10 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         overviewJob?.cancel(); overviewJob = null
         albumsJob?.cancel(); albumsJob = null
         albumJob?.cancel(); albumJob = null
+        castJob?.cancel(); castJob = null
+        pdfJob?.cancel(); pdfJob = null
+        runCatching { castServer?.close() }
+        castServer = null
         downloadJob?.cancel(); downloadJob = null
         videoLoadToken++
         videoJob?.cancel(); videoJob = null
@@ -592,7 +619,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(albumsLoading = true, albumsError = null) }
         albumsJob = viewModelScope.launch {
             try {
-                val list = withContext(Dispatchers.IO) { api.albums() }
+                val list = withContext(Dispatchers.IO) { api.albums().filterNot { it.id == PRIVATE_ALBUM_ID } }
                 albumsSynced = true
                 _state.update {
                     it.copy(
@@ -620,6 +647,21 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
 
     fun retryAlbums() {
         if (_state.value.loggedIn) fetchAlbums()
+    }
+
+    fun openPrivateAlbum() {
+        if (prefs.demoMode()) {
+            _state.update { it.copy(message = "演示模式不支持私密相册") }
+            return
+        }
+        val album = Album(
+            id = PRIVATE_ALBUM_ID,
+            name = "私密相册",
+            mediaCount = 0,
+            thumbnail = null,
+            updatedAt = System.currentTimeMillis(),
+        )
+        openAlbum(album)
     }
 
     // ------------------------------------------------------------- album detail
@@ -988,6 +1030,207 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         videoJob = null
         if (_state.value.video.phase != VideoPhase.Idle) {
             _state.update { it.copy(video = VideoUi()) }
+        }
+    }
+
+    private fun replacePhotoEverywhere(s: GalleryUiState, replacement: Photo): GalleryUiState {
+        fun mapList(list: List<Photo>): List<Photo> =
+            if (list.any { it.id == replacement.id }) list.map { if (it.id == replacement.id) replacement else it } else list
+        val viewer = s.screen as? Screen.Viewer
+        return s.copy(
+            photos = mapList(s.photos),
+            albumView = s.albumView?.let { it.copy(photos = mapList(it.photos)) },
+            screen = viewer?.let { v -> v.copy(photos = mapList(v.photos)) } ?: s.screen,
+        )
+    }
+
+    fun renamePhoto(photo: Photo, newFileName: String) {
+        val name = newFileName.trim()
+        if (name.isBlank()) {
+            _state.update { it.copy(message = "文件名不能为空") }
+            return
+        }
+        if (name.contains('/') || name.contains('\\')) {
+            _state.update { it.copy(message = "文件名不能包含斜杠") }
+            return
+        }
+        if (_state.value.renameBusyId != null) return
+        _state.update { it.copy(renameBusyId = photo.id) }
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { api.renamePhoto(photo, name) }
+                val title = name.substringBeforeLast('.', name)
+                val replacement = photo.copy(fileName = name, title = title)
+                _state.update { s ->
+                    replacePhotoEverywhere(s, replacement).copy(
+                        renameBusyId = null,
+                        message = "已重命名为「$name」",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                _state.update { it.copy(renameBusyId = null, message = "重命名失败：${errorText(t)}") }
+                if (t is UnauthorizedException) forceLogout("登录已失效，请重新扫码登录")
+            }
+        }
+    }
+
+    fun addPhotoToAlbum(photo: Photo, albumId: String) {
+        val name = _state.value.albums.firstOrNull { it.id == albumId }?.name ?: "目标相册"
+        if (photo.albumId == albumId) {
+            _state.update { it.copy(message = "该${if (photo.isVideo) "视频" else "照片"}已在「$name」中") }
+            return
+        }
+        batchCopyPhotos(listOf(photo), albumId)
+    }
+
+    fun generatePdf(photo: Photo) {
+        if (photo.isVideo) {
+            _state.update { it.copy(message = "仅支持照片生成 PDF") }
+            return
+        }
+        if (_state.value.pdfBusyId != null) {
+            _state.update { it.copy(message = "正在生成 PDF，请稍候") }
+            return
+        }
+        _state.update { it.copy(pdfBusyId = photo.id) }
+        pdfJob = viewModelScope.launch {
+            try {
+                val app = getApplication<Application>()
+                val name = withContext(Dispatchers.IO) {
+                    val dir = File(app.cacheDir, "pdf_tmp").apply { mkdirs() }
+                    val src = File(dir, "${photo.id}.src")
+                    if (!src.isFile || src.length() <= 0L) {
+                        api.downloadToFile(
+                            photo = photo,
+                            target = src,
+                            resume = true,
+                            isCancelled = { !isActive },
+                        ) { _, _ -> }
+                    }
+                    PdfExporter.export(app, src, photo.displayName)
+                }
+                _state.update { it.copy(pdfBusyId = null, message = "已生成 PDF：下载/MiCloudGallery/$name") }
+            } catch (e: CancellationException) {
+                _state.update { it.copy(pdfBusyId = null) }
+                throw e
+            } catch (t: Throwable) {
+                _state.update { it.copy(pdfBusyId = null, message = "生成 PDF 失败：${errorText(t)}") }
+                if (t is UnauthorizedException) forceLogout("登录已失效，请重新扫码登录")
+            }
+        }
+    }
+
+    fun openCastDialog(photo: Photo) {
+        if (prefs.demoMode()) {
+            _state.update { it.copy(message = "演示模式不支持投屏") }
+            return
+        }
+        castJob?.cancel()
+        _state.update {
+            it.copy(
+                cast = it.cast.copy(
+                    dialogOpen = true,
+                    discovering = true,
+                    devices = emptyList(),
+                    error = null,
+                    busy = false,
+                )
+            )
+        }
+        val app = getApplication<Application>()
+        castJob = viewModelScope.launch {
+            try {
+                val devices = withContext(Dispatchers.IO) { DlnaCast.discover(app) }
+                _state.update { it.copy(cast = it.cast.copy(discovering = false, devices = devices, error = null)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                _state.update { it.copy(cast = it.cast.copy(discovering = false, error = errorText(t))) }
+            }
+        }
+    }
+
+    fun dismissCastDialog() {
+        castJob?.cancel()
+        _state.update { it.copy(cast = it.cast.copy(dialogOpen = false, discovering = false, error = null)) }
+    }
+
+    fun castPhoto(photo: Photo, device: CastDevice) {
+        castJob?.cancel()
+        _state.update { it.copy(cast = it.cast.copy(dialogOpen = false, discovering = false, busy = true, error = null)) }
+        castJob = viewModelScope.launch {
+            var created: DlnaMediaServer? = null
+            try {
+                val app = getApplication<Application>()
+                val pair = withContext(Dispatchers.IO) {
+                    val dir = File(app.cacheDir, "cast_cache").apply { mkdirs() }
+                    val ext = MediaSaver.fileNameFor(photo).substringAfterLast('.', "jpg")
+                    val file = File(dir, "${photo.id}.$ext")
+                    if (!file.isFile || file.length() <= 0L) {
+                        api.downloadToFile(
+                            photo = photo,
+                            target = file,
+                            resume = true,
+                            isCancelled = { !isActive },
+                        ) { _, _ -> }
+                    }
+                    val mime = photo.mimeType.ifBlank { if (photo.isVideo) "video/mp4" else "image/jpeg" }
+                    val srv = DlnaMediaServer(file, mime)
+                    created = srv
+                    srv to mime
+                }
+                val server = pair.first
+                val mime = pair.second
+                val url = server.url()
+                withContext(Dispatchers.IO) { DlnaCast.cast(device, url, mime, photo.displayName) }
+                runCatching { castServer?.close() }
+                castServer = server
+                created = null
+                _state.update {
+                    it.copy(
+                        cast = it.cast.copy(
+                            busy = false,
+                            castingPhotoId = photo.id,
+                            castingDeviceName = device.name,
+                        ),
+                        message = "已投屏到「${device.name}」",
+                    )
+                }
+            } catch (e: CancellationException) {
+                created?.let { runCatching { it.close() } }
+                _state.update { it.copy(cast = it.cast.copy(busy = false)) }
+                throw e
+            } catch (t: Throwable) {
+                created?.let { runCatching { it.close() } }
+                val msg = "投屏失败：${errorText(t)}"
+                _state.update { s ->
+                    s.copy(
+                        cast = s.cast.copy(busy = false, error = msg, dialogOpen = true),
+                        message = msg,
+                    )
+                }
+                if (t is UnauthorizedException) forceLogout("登录已失效，请重新扫码登录")
+            }
+        }
+    }
+
+    fun stopCast() {
+        castJob?.cancel()
+        runCatching { castServer?.close() }
+        castServer = null
+        _state.update {
+            it.copy(
+                cast = it.cast.copy(
+                    discovering = false,
+                    busy = false,
+                    error = null,
+                    castingPhotoId = null,
+                    castingDeviceName = null,
+                ),
+                message = "已停止投屏",
+            )
         }
     }
 

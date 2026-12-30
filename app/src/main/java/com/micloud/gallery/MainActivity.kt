@@ -33,6 +33,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.AnimatedVisibility
 import com.micloud.gallery.ui.HeroZoomOverlay
 import com.micloud.gallery.ui.DeveloperScreen
+import com.micloud.gallery.ui.DeveloperLogsScreen
 import com.micloud.gallery.ui.OssLicensesScreen
 import com.micloud.gallery.ui.FeedbackScreen
 import com.micloud.gallery.ui.OpenListScreen
@@ -118,6 +119,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.micloud.gallery.data.AppLogger.init(this)
         CrashReporter.install(this)
         collectSharedIntent(intent)
         enableEdgeToEdge(
@@ -188,6 +190,7 @@ private fun screenDepth(screen: Screen): Int = when (screen) {
     is Screen.AlbumDetail, is Screen.Settings -> 1
     is Screen.Viewer, is Screen.Account, is Screen.AppSettings, is Screen.About -> 2
     is Screen.Storage, is Screen.OpenList, is Screen.Nas, is Screen.Feedback, is Screen.OssLicenses, is Screen.Developer, is Screen.RecycleBin -> 3
+    is Screen.DeveloperLogs -> 4
 }
 
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -478,6 +481,7 @@ private fun MiCloudApp(
                                 is Screen.Feedback -> FeedbackScreen(state, vm)
                                 is Screen.OssLicenses -> OssLicensesScreen(state, vm)
                                 is Screen.Developer -> DeveloperScreen(state, vm)
+                                is Screen.DeveloperLogs -> DeveloperLogsScreen(vm)
                                 is Screen.RecycleBin -> RecycleBinScreen(state, vm)
                             }
                         }

@@ -1,0 +1,10 @@
+{
+  "versionCode": 21,
+  "versionName": "1.7.1-alpha.1",
+  "date": "2026-12-31",
+  "notes": "1. 私密相册：相册页顶部下拉进入，整页跟随、环形进度锁、安全区防误触\n2. 查看页右上角更多菜单：添加到相册、重命名、DLNA 投屏、生成 PDF\n3. 照片双指旋转并自动吸附 90°，双击复位\n4. 运行日志改为独立终端页面：搜索高亮、长按单行复制、筛选、分享、注入测试日志\n5. 反馈支持系统分享；悬浮导航滑块闪回修复与更多菜单动画优化",
+  "size": 3690678,
+  "sha256": "65ff9e5cc5700fb142bd8681f014f61390f66d21ae45c8da286705bdae64a7e7",
+  "githubApk": "https://github.com/CN0721/MiCloudGallery/releases/download/v1.7.1-alpha.1/MiCloudGallery-1.7.1-alpha.1.apk",
+  "siteApk": "https://micloud.727286.xyz/download/MiCloudGallery-1.7.1-alpha.1.apk"
+}

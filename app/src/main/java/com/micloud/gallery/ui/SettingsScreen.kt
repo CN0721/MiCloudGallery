@@ -137,6 +137,14 @@ fun SettingsScreen(state: GalleryUiState, vm: GalleryViewModel) {
                     subtitle = "外观、缓存与刷新",
                     onClick = { vm.navigate(Screen.AppSettings) },
                 )
+                if (state.devUnlocked) {
+                    SettingsDivider()
+                    SettingsRow(
+                        title = "开发者选项",
+                        subtitle = "演示模式、运行日志与缓存调试",
+                        onClick = { vm.navigate(Screen.Developer) },
+                    )
+                }
                 SettingsDivider()
                 SettingsRow(
                     title = "关于",
@@ -728,14 +736,6 @@ fun AboutScreen(state: GalleryUiState, vm: GalleryViewModel) {
                     .clip(squircle(24.dp))
                     .background(SurfaceGray),
             ) {
-                if (state.devUnlocked) {
-                    AboutLinkRow(
-                        title = "开发者选项",
-                        subtitle = "高级调试与演示设置",
-                        iconRes = R.drawable.ic_lucide_settings,
-                    ) { vm.navigate(Screen.Developer) }
-                    OssDivider()
-                }
                 AboutLinkRow(
                     title = "开源致谢",
                     subtitle = "查看本项目与第三方开源项目清单、许可证",

@@ -55,6 +55,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -103,6 +106,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -122,6 +127,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -163,7 +169,12 @@ fun ViewerScreen(state: GalleryUiState, vm: GalleryViewModel, screen: Screen.Vie
 
     var detailsOpen by remember { mutableStateOf(false) }
     var scrubbing by remember { mutableStateOf(false) }
-    var rotationDeg by remember(current.id) { mutableIntStateOf(0) }
+    var moreOpen by remember { mutableStateOf(false) }
+    var moreActive by remember { mutableStateOf(false) }
+    var moreAnchor by remember { mutableStateOf<Rect?>(null) }
+    var showAddAlbum by remember { mutableStateOf(false) }
+    var renameOpen by remember { mutableStateOf(false) }
+    var renameText by remember { mutableStateOf("") }
     var imageZoomed by remember(current.id) { mutableStateOf(false) }
     var livePlaying by remember(current.id) { mutableStateOf(false) }
     var deleteConfirm by remember { mutableStateOf(false) }
@@ -180,6 +191,9 @@ fun ViewerScreen(state: GalleryUiState, vm: GalleryViewModel, screen: Screen.Vie
             vm.checkDownloaded(p)
         }
         detailsOpen = false
+        moreOpen = false
+        showAddAlbum = false
+        renameOpen = false
         imageZoomed = false
         livePlaying = false
         if (scrubbing) scrubbing = false
@@ -259,7 +273,7 @@ fun ViewerScreen(state: GalleryUiState, vm: GalleryViewModel, screen: Screen.Vie
                                 video = state.video,
                                 vm = vm,
                                 controller = controller,
-                                rotationDeg = if (photo.id == current.id) rotationDeg else 0,
+                                rotationDeg = 0,
                                 onTap = {
                                     if (!detailsOpen && !scrubbing) controlsVisible = !controlsVisible
                                 },
@@ -268,7 +282,6 @@ fun ViewerScreen(state: GalleryUiState, vm: GalleryViewModel, screen: Screen.Vie
                             PhotoPage(
                                 photo = photo,
                                 isActive = photo.id == current.id,
-                                rotationDeg = if (photo.id == current.id) rotationDeg else 0,
                                 livePlayable = photo.looksLikeLivePhoto && photo.id == current.id,
                                 onTap = {
                                     if (!detailsOpen && !scrubbing) controlsVisible = !controlsVisible
@@ -291,7 +304,7 @@ fun ViewerScreen(state: GalleryUiState, vm: GalleryViewModel, screen: Screen.Vie
                     }
                 }
 
-                // 顶部栏：返回 / 日期时间胶囊（与按钮等高 44dp） / 旋转
+                // 顶部栏：返回 / 日期时间胶囊（与按钮等高 44dp） / 更多
                 OverlayVisibility(
                     visible = controlsShown,
                     modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
@@ -323,21 +336,52 @@ fun ViewerScreen(state: GalleryUiState, vm: GalleryViewModel, screen: Screen.Vie
                         GlassCircleButton(
                             onClick = {
                                 Haptics.perform(view, strong = false)
-                                rotationDeg += 90
+                                moreActive = true
+                                moreOpen = !moreOpen
                             },
+                            modifier = Modifier.onGloballyPositioned { moreAnchor = it.boundsInRoot() },
                             backdrop = backdrop,
                             redraw = redraw,
                             size = 44.dp,
                         ) {
                             Icon(
-                                painter = painterResource(R.drawable.ic_lucide_rotate_cw),
-                                contentDescription = "旋转",
+                                painter = painterResource(R.drawable.ic_lucide_ellipsis),
+                                contentDescription = "更多",
                                 tint = Ink,
-                                modifier = Modifier.size(19.dp),
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }
                 }
+
+                ViewerMoreMenuOverlay(
+                    expanded = moreOpen,
+                    active = moreActive,
+                    anchor = moreAnchor,
+                    backdrop = backdrop,
+                    redraw = redraw,
+                    pdfEnabled = !current.isVideo,
+                    onDismiss = { moreOpen = false },
+                    onClosed = { moreActive = false },
+                    onAddToAlbum = {
+                        moreOpen = false
+                        vm.loadAlbumsForPicker()
+                        showAddAlbum = true
+                    },
+                    onRename = {
+                        moreOpen = false
+                        renameText = current.displayName
+                        renameOpen = true
+                    },
+                    onCast = {
+                        moreOpen = false
+                        vm.openCastDialog(current)
+                    },
+                    onPdf = {
+                        moreOpen = false
+                        vm.generatePdf(current)
+                    },
+                )
 
                 // 视频播放悬浮胶囊（与底部操作栏同宽、同款磨砂白，拖动时变为两行：时间+整行进度条）
                 if (controllerForCurrent != null &&
@@ -470,7 +514,7 @@ fun ViewerScreen(state: GalleryUiState, vm: GalleryViewModel, screen: Screen.Vie
                     state.livePhoto.path?.let { livePath ->
                         LivePhotoPlayback(
                             path = livePath,
-                            rotationDeg = if (current.id == state.livePhoto.photoId) rotationDeg else 0,
+                            rotationDeg = 0,
                             onFinished = { livePlaying = false },
                             modifier = Modifier.matchParentSize(),
                         )
@@ -498,6 +542,162 @@ fun ViewerScreen(state: GalleryUiState, vm: GalleryViewModel, screen: Screen.Vie
                 )
             }
         }
+    }
+
+    LaunchedEffect(showAddAlbum) {
+        if (showAddAlbum) vm.loadAlbumsForPicker()
+    }
+
+    if (showAddAlbum) {
+        AlbumPickerDialog(
+            title = "添加到相册",
+            albums = state.albums,
+            loading = state.albumsLoading,
+            error = state.albumsError,
+            onRetry = { vm.retryAlbums() },
+            onDismiss = { showAddAlbum = false },
+            onPick = { album ->
+                showAddAlbum = false
+                vm.addPhotoToAlbum(current, album.id)
+            },
+        )
+    }
+
+    if (renameOpen) {
+        val originalExt = current.displayName.substringAfterLast('.', "")
+        AlertDialog(
+            onDismissRequest = { renameOpen = false },
+            containerColor = DialogBg,
+            title = { Text("重命名", color = Ink, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column {
+                    Text(
+                        "输入新的文件名" + if (originalExt.isNotEmpty()) "（不写扩展名会自动保留 .$originalExt）" else "",
+                        fontSize = 12.sp,
+                        color = InkSecondary,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(SurfaceGray)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    ) {
+                        BasicTextField(
+                            value = renameText,
+                            onValueChange = { renameText = it },
+                            singleLine = true,
+                            textStyle = TextStyle(fontSize = 14.sp, color = Ink),
+                            cursorBrush = SolidColor(Ink),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = renameText.trim().isNotBlank() && state.renameBusyId == null,
+                    onClick = {
+                        val raw = renameText.trim()
+                        if (raw.isBlank()) return@TextButton
+                        val finalName = if (originalExt.isNotEmpty() && !raw.contains('.')) "$raw.$originalExt" else raw
+                        renameOpen = false
+                        vm.renamePhoto(current, finalName)
+                    },
+                ) { Text("保存", color = Color(0xFF3F6DF2), fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameOpen = false }) { Text("取消", color = InkSecondary) }
+            },
+        )
+    }
+
+    if (state.cast.dialogOpen) {
+        val cast = state.cast
+        AlertDialog(
+            onDismissRequest = { vm.dismissCastDialog() },
+            containerColor = DialogBg,
+            title = { Text("投屏到设备", color = Ink, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                ) {
+                    if (cast.castingDeviceName != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_lucide_cast),
+                                contentDescription = null,
+                                tint = Color(0xFF3F6DF2),
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("正在投屏", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+                                Text(cast.castingDeviceName, fontSize = 12.sp, color = InkSecondary, maxLines = 1)
+                            }
+                            TextButton(onClick = { vm.stopCast() }) {
+                                Text("停止", fontSize = 12.5.sp, color = Color(0xFFE5484D), fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    if (cast.busy) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Ink)
+                            Spacer(Modifier.width(10.dp))
+                            Text("正在连接投屏设备…", fontSize = 13.sp, color = InkSecondary)
+                        }
+                    } else if (cast.discovering) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Ink)
+                            Spacer(Modifier.width(10.dp))
+                            Text("正在搜索同一 Wi-Fi 下的电视/投影设备…", fontSize = 13.sp, color = InkSecondary)
+                        }
+                    } else {
+                        if (cast.error != null) {
+                            Text(cast.error, fontSize = 12.5.sp, color = Color(0xFFE5484D))
+                            Spacer(Modifier.height(6.dp))
+                        }
+                        if (cast.devices.isEmpty()) {
+                            Text(
+                                "未发现支持 DLNA 投屏的设备，请确认手机与电视连接同一 Wi-Fi 后重试。",
+                                fontSize = 12.5.sp,
+                                color = InkSecondary,
+                            )
+                        } else {
+                            cast.devices.forEach { device ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { vm.castPhoto(current, device) }
+                                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_lucide_cast),
+                                        contentDescription = null,
+                                        tint = InkSecondary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(device.name, fontSize = 13.5.sp, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                        if (cast.error != null || cast.devices.isEmpty()) {
+                            TextButton(onClick = { vm.openCastDialog(current) }) {
+                                Text("重新搜索", color = Color(0xFF3F6DF2), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { vm.dismissCastDialog() }) { Text("关闭", color = InkSecondary) }
+            },
+        )
     }
 
     if (deleteConfirm) {
@@ -539,7 +739,6 @@ fun ViewerScreen(state: GalleryUiState, vm: GalleryViewModel, screen: Screen.Vie
 private fun PhotoPage(
     photo: Photo,
     isActive: Boolean,
-    rotationDeg: Int,
     onTap: () -> Unit,
     livePlayable: Boolean = false,
     onLivePressStart: () -> Unit = {},
@@ -548,8 +747,11 @@ private fun PhotoPage(
 ) {
     val image = rememberRemoteImage(photo.bigThumbnail ?: photo.thumbnail, reqWidth = 1080, cacheKey = "big:${photo.id}")
     val scope = rememberCoroutineScope()
-    var scale by remember(photo.id, rotationDeg) { mutableFloatStateOf(1f) }
-    var offset by remember(photo.id, rotationDeg) { mutableStateOf(Offset.Zero) }
+    var scale by remember(photo.id) { mutableFloatStateOf(1f) }
+    var offset by remember(photo.id) { mutableStateOf(Offset.Zero) }
+    var rotation by remember(photo.id) { mutableFloatStateOf(0f) }
+    var wasPressed by remember(photo.id) { mutableStateOf(false) }
+    var snapJob by remember(photo.id) { mutableStateOf<Job?>(null) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
     var zoomJob by remember(photo.id) { mutableStateOf<Job?>(null) }
     var liveHeld by remember(photo.id) { mutableStateOf(false) }
@@ -560,27 +762,47 @@ private fun PhotoPage(
         return Offset(value.x.coerceIn(-maxX, maxX), value.y.coerceIn(-maxY, maxY))
     }
 
-    val transformableState = rememberTransformableState { zoomChange, panChange, _ ->
+    fun snapRotation() {
+        val target = (rotation / 90f).roundToInt() * 90f
+        snapJob?.cancel()
+        snapJob = scope.launch {
+            if (kotlin.math.abs(target - rotation) < 0.5f) {
+                rotation = if (kotlin.math.abs(target % 360f) < 1f) 0f else target
+            } else {
+                val anim = Animatable(rotation)
+                anim.animateTo(
+                    targetValue = target,
+                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f, visibilityThreshold = 0.05f),
+                ) { rotation = value }
+                rotation = if (kotlin.math.abs(rotation % 360f) < 1f) 0f else rotation
+            }
+            onZoomChanged(scale > 1.01f || kotlin.math.abs(rotation) > 1f)
+        }
+    }
+
+    val transformableState = rememberTransformableState { zoomChange, panChange, rotationChange ->
         val newScale = (scale * zoomChange).coerceIn(1f, 5f)
+        rotation = (rotation + rotationChange) % 360f
         if (newScale <= 1.01f) {
             scale = 1f
             offset = Offset.Zero
-            onZoomChanged(false)
         } else {
             val newOffset = clampOffset(offset + panChange, newScale)
             scale = newScale
             offset = newOffset
-            onZoomChanged(true)
         }
+        val transformed = newScale > 1.01f || kotlin.math.abs(rotation) > 1f
+        onZoomChanged(transformed)
     }
-    LaunchedEffect(photo.id, rotationDeg, isActive) {
+    LaunchedEffect(photo.id, isActive) {
         if (!isActive) {
+            snapJob?.cancel()
             scale = 1f
             offset = Offset.Zero
+            rotation = 0f
             onZoomChanged(false)
         }
     }
-    LaunchedEffect(photo.id, rotationDeg) { onZoomChanged(false) }
     DisposableEffect(photo.id) {
         onDispose { onZoomChanged(false) }
     }
@@ -604,7 +826,12 @@ private fun PhotoPage(
                         }
                     },
                     onDoubleTap = { pos ->
-                        val zoomOut = scale > 1.01f
+                        snapJob?.cancel()
+                        val zoomOut = scale > 1.01f || kotlin.math.abs(rotation) > 1f
+                        if (zoomOut && scale <= 1.01f) {
+                            rotation = 0f
+                            onZoomChanged(false)
+                        }
                         val targetScale = if (zoomOut) 1f else 2.5f
                         val targetOffset = if (zoomOut) {
                             Offset.Zero
@@ -621,6 +848,7 @@ private fun PhotoPage(
                         onZoomChanged(!zoomOut)
                         zoomJob?.cancel()
                         zoomJob = scope.launch {
+                            rotation = if (zoomOut) 0f else rotation
                             val startScale = scale
                             val startOffset = offset
                             val scaleAnim = Animatable(startScale)
@@ -642,10 +870,18 @@ private fun PhotoPage(
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Final)
-                        if (liveHeld && event.changes.none { it.pressed }) {
-                            liveHeld = false
-                            onLivePressEnd()
+                        val pressed = event.changes.any { it.pressed }
+                        if (pressed && !wasPressed) {
+                            snapJob?.cancel()
                         }
+                        if (!pressed && wasPressed) {
+                            if (liveHeld) {
+                                liveHeld = false
+                                onLivePressEnd()
+                            }
+                            snapRotation()
+                        }
+                        wasPressed = pressed
                     }
                 }
             },
@@ -664,7 +900,7 @@ private fun PhotoPage(
             ) {
                 RotatedFitImage(
                     bitmap = image,
-                    rotationDeg = rotationDeg,
+                    rotationDeg = rotation,
                     contentDescription = photo.displayName,
                 )
             }
@@ -681,15 +917,11 @@ private fun PhotoPage(
 @Composable
 private fun RotatedFitImage(
     bitmap: ImageBitmap,
-    rotationDeg: Int,
+    rotationDeg: Float,
     contentDescription: String?,
     modifier: Modifier = Modifier,
 ) {
-    val angle by animateFloatAsState(
-        targetValue = rotationDeg.toFloat(),
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
-        label = "rotate",
-    )
+    val angle = rotationDeg
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
     Box(
         modifier = modifier.fillMaxSize().onSizeChanged { containerSize = it },
@@ -702,7 +934,7 @@ private fun RotatedFitImage(
         val fit = if (bw > 0f && bh > 0f && cw > 0f && ch > 0f) minOf(cw / bw, ch / bh) else 0f
         val drawnW = bw * fit
         val drawnH = bh * fit
-        val sideways = ((rotationDeg / 90) % 2) != 0
+        val sideways = ((rotationDeg / 90f).roundToInt() % 2) != 0
         val targetScale = if (sideways && drawnW > 0f && drawnH > 0f) {
             val s = minOf(1f, cw / drawnH, ch / drawnW)
             if (s.isFinite() && s > 0f) s else 1f
@@ -1068,7 +1300,7 @@ private fun VideoIdleCover(photo: Photo, rotationDeg: Int, onPlay: () -> Unit, o
         if (image != null) {
             RotatedFitImage(
                 bitmap = image,
-                rotationDeg = rotationDeg,
+                rotationDeg = rotationDeg.toFloat(),
                 contentDescription = photo.displayName,
             )
         }
@@ -1108,7 +1340,7 @@ private fun VideoCoverPage(
         if (image != null) {
             RotatedFitImage(
                 bitmap = image,
-                rotationDeg = rotationDeg,
+                rotationDeg = rotationDeg.toFloat(),
                 contentDescription = photo.displayName,
             )
         }

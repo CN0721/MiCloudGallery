@@ -60,8 +60,12 @@ internal object Http {
     }
 
     fun execute(url: String, options: HttpOptions): HttpResponse {
-        val conn = open(url, options)
+        val startNs = System.nanoTime()
+        val safeUrl = AppLogger.redactUrl(url)
+        val method = options.method
+        var conn: HttpURLConnection? = null
         try {
+            conn = open(url, options)
             val code = conn.responseCode
             val headers = HashMap<String, List<String>>()
             conn.headerFields.forEach { (k, v) ->
@@ -69,9 +73,15 @@ internal object Http {
             }
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.use { readAll(it) } ?: ByteArray(0)
+            val ms = (System.nanoTime() - startNs) / 1_000_000
+            AppLogger.log("HTTP", "$method $safeUrl -> $code ${ms}ms ${body.size}B")
             return HttpResponse(code, headers, body)
+        } catch (t: Throwable) {
+            val ms = (System.nanoTime() - startNs) / 1_000_000
+            AppLogger.log("HTTP", "$method $safeUrl -> ERROR ${t.javaClass.simpleName}: ${t.message.orEmpty()} ${ms}ms")
+            throw t
         } finally {
-            conn.disconnect()
+            conn?.disconnect()
         }
     }
 

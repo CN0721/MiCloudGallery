@@ -546,6 +546,38 @@ class GalleryApi(private val store: CredentialStore) {
         request("POST", "/gallery/info/delete", null, mapOf("id" to id))
     }
 
+    fun renamePhoto(photo: Photo, newFileName: String): Boolean {
+        ensureReady()
+        val ts = System.currentTimeMillis()
+        val title = newFileName.substringBeforeLast('.', newFileName)
+        val content = JSONObject()
+            .put("id", photo.id)
+            .put("fileName", newFileName)
+            .put("title", title)
+            .put("type", photo.type)
+            .put("mimeType", photo.mimeType)
+            .put("groupId", photo.albumId)
+            .put("sha1", photo.sha1)
+            .put("size", photo.size)
+            .put("dateModified", ts)
+            .put("status", "custom")
+        val payload = JSONObject().put("content", content)
+        return try {
+            requestJson("POST", "/gallery/user/full/${photo.id}", payload)
+            true
+        } catch (e: UnauthorizedException) {
+            throw e
+        } catch (t: Throwable) {
+            request(
+                "POST",
+                "/gallery/user/full/${photo.id}",
+                null,
+                mapOf("content" to content.toString(), "ckey" to ts.toString()),
+            )
+            true
+        }
+    }
+
     fun renameAlbum(albumId: String, newName: String) {
         val ts = System.currentTimeMillis()
         val content = JSONObject()
@@ -824,6 +856,64 @@ class GalleryApi(private val store: CredentialStore) {
         }
     }
 
+    private fun requestJson(
+        method: String,
+        path: String,
+        body: JSONObject,
+    ): JSONObject? {
+        val c = creds ?: throw UnauthorizedException()
+        return try {
+            doJsonRequest(method, path, body, c)
+        } catch (e: UnauthorizedException) {
+            val fresh = refreshAfterUnauthorized(c.serviceToken)
+            doJsonRequest(method, path, body, fresh)
+        }
+    }
+
+    private fun doJsonRequest(
+        method: String,
+        path: String,
+        body: JSONObject,
+        c: Credentials,
+    ): JSONObject? {
+        val url = HOST + path
+        val headers = mapOf(
+            "User-Agent" to UA,
+            "Cookie" to "serviceToken=${c.serviceToken}; userId=${c.userId}",
+            "Content-Type" to "application/json; charset=UTF-8",
+        )
+        val resp = Http.execute(
+            url,
+            HttpOptions(
+                method = method,
+                headers = headers,
+                rawBody = body.toString().toByteArray(Charsets.UTF_8),
+                readTimeoutMs = 90_000,
+            ),
+        )
+        val setCookies = resp.headerValues("Set-Cookie")
+        if (resp.code == 401) throw UnauthorizedException()
+        if (resp.code != 200) throw ApiException("请求失败（HTTP ${resp.code}）", resp.code)
+        val json = parseEnvelope(resp.text())
+        val legacyR = json.optInt("R", 0)
+        if (legacyR == 401) throw UnauthorizedException()
+        val code = json.optInt("code", 0)
+        if (code == 0) {
+            val newToken = cookieValue(setCookies, "serviceToken")
+            val newUserId = cookieValue(setCookies, "userId")
+            if (!newToken.isNullOrBlank() || !newUserId.isNullOrBlank()) {
+                updateCredentials(c, newToken, newUserId)
+            }
+        } else {
+            val reason = json.text("reason")
+            val desc = json.text("description")
+            val msg = desc.ifBlank { reason }.ifBlank { "请求失败（$code）" }
+            AppLogger.log("API", "$method $path code=$code msg=${msg.take(200)}")
+            throw ApiException(msg, code)
+        }
+        return json.optJSONObject("data")
+    }
+
     private fun refreshAfterUnauthorized(failedToken: String): Credentials {
         synchronized(refreshLock) {
             val current = creds ?: throw UnauthorizedException()
@@ -892,6 +982,7 @@ class GalleryApi(private val store: CredentialStore) {
             val reason = json.text("reason")
             val desc = json.text("description")
             val msg = desc.ifBlank { reason }.ifBlank { "请求失败（$code）" }
+            AppLogger.log("API", "$method $path code=$code msg=${msg.take(200)}")
             throw ApiException(msg, code)
         }
         return json.optJSONObject("data")

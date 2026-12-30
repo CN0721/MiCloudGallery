@@ -45,6 +45,8 @@ object Updater {
     )
 
     private fun fetchText(url: String): String {
+        val startNs = System.nanoTime()
+        val safeUrl = AppLogger.redactUrl(url)
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 4000
             readTimeout = 4000
@@ -56,8 +58,16 @@ object Updater {
         }
         try {
             val code = conn.responseCode
+            val text = if (code in 200..299) conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() } else ""
+            val ms = (System.nanoTime() - startNs) / 1_000_000
+            AppLogger.log("HTTP", "GET $safeUrl -> $code ${ms}ms ${text.length}B")
             if (code !in 200..299) throw RuntimeException("HTTP $code")
-            return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            return text
+        } catch (t: Throwable) {
+            if (t !is RuntimeException || !t.message.orEmpty().startsWith("HTTP ")) {
+                AppLogger.log("HTTP", "GET $safeUrl -> ERROR ${t.javaClass.simpleName}: ${t.message.orEmpty()}")
+            }
+            throw t
         } finally {
             conn.disconnect()
         }
